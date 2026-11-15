@@ -80,11 +80,13 @@ def compute_metrics(
         "timeout_count": 0,
         "signal_count": 0,
         "trail_count": 0,
+        "gap_count": 0,
         "tp_rate": 0.0,
         "sl_rate": 0.0,
         "timeout_rate": 0.0,
         "signal_rate": 0.0,
         "trail_rate": 0.0,
+        "gap_rate": 0.0,
         "long_trades": 0,
         "short_trades": 0,
     }
@@ -138,6 +140,7 @@ def compute_metrics(
     to_count = int(np.sum(reasons == "timeout")) if len(reasons) else 0
     sig_count = int(np.sum(reasons == "signal")) if len(reasons) else 0
     trail_count = int(np.sum(reasons == "trail")) if len(reasons) else 0
+    gap_count = int(np.sum(reasons == "gap")) if len(reasons) else 0
 
     sides = trades_df["side"].to_numpy() if "side" in trades_df else np.array([])
     long_n = int(np.sum(sides == 1)) if len(sides) else 0
@@ -167,11 +170,13 @@ def compute_metrics(
         "timeout_count": to_count,
         "signal_count": sig_count,
         "trail_count": trail_count,
+        "gap_count": gap_count,
         "tp_rate": tp_count / n,
         "sl_rate": sl_count / n,
         "timeout_rate": to_count / n,
         "signal_rate": sig_count / n,
         "trail_rate": trail_count / n,
+        "gap_rate": gap_count / n,
         "long_trades": long_n,
         "short_trades": short_n,
     }

@@ -159,6 +159,7 @@ def _metrics_for(
     exit_cfg: dict,
     fee_bps: float,
     conservative: bool,
+    max_gap_sec: float | None = None,
 ) -> dict:
     res = run_backtest(
         part["ts"],
@@ -172,6 +173,7 @@ def _metrics_for(
         conservative,
         start_ts=int(part["start"]),
         end_ts=int(part["end"]),
+        max_gap_sec=max_gap_sec,
     )
     total_sec = max(0.0, (int(part["end"]) - int(part["start"])) / 1000.0)
     in_pos = time_in_position_sec(res.entry_ts, res.exit_ts, part["start"], part["end"])
@@ -220,6 +222,8 @@ def optimize(config_path: str, data_path: str, output_dir: str = "output") -> Di
     _min_exp = wf_cfg.get("min_expectancy_pct")
     min_expectancy_pct = float(_min_exp) if _min_exp is not None else None
     min_total_trades = int(wf_cfg.get("min_total_trades", 0))
+    _max_gap = wf_cfg.get("max_gap_sec", 3600)
+    max_gap_sec = float(_max_gap) if _max_gap is not None else None
 
     bt_cfg = cfg.get("backtest", {})
     fee_bps = float(bt_cfg.get("fee_bps", 16.0))
@@ -264,7 +268,9 @@ def optimize(config_path: str, data_path: str, output_dir: str = "output") -> Di
         for (_, window_size, price_source), group_keys in groups.items():
             if int(group_keys[0]["interval_sec"]) != interval_sec:
                 continue
-            comp = compute_pfd_components(dint, int(window_size), str(price_source))
+            comp = compute_pfd_components(
+                dint, int(window_size), str(price_source), max_gap_sec=max_gap_sec
+            )
             regime_cache: Dict[tuple, dict] = {}
 
             for sk in group_keys:
@@ -279,6 +285,7 @@ def optimize(config_path: str, data_path: str, output_dir: str = "output") -> Di
                         price_source=str(sk["price_source"]),
                         autocorr_window=int(sk["autocorr_window"]),
                         vol_window=int(sk["vol_window"]),
+                        max_gap_sec=max_gap_sec,
                     )
                 regime = regime_cache[regime_key]
                 signal = compute_signals_from_components(
@@ -311,7 +318,10 @@ def optimize(config_path: str, data_path: str, output_dir: str = "output") -> Di
                             exit_cfg[k] for k in EXIT_PARAMS
                         )
 
-                        m_tr = _metrics_for(parts["train"], arrays_1s, exit_cfg, fee_bps, conservative)
+                        m_tr = _metrics_for(
+                            parts["train"], arrays_1s, exit_cfg, fee_bps, conservative,
+                            max_gap_sec=max_gap_sec,
+                        )
                         score = score_metrics(
                             m_tr,
                             objective,
@@ -330,7 +340,10 @@ def optimize(config_path: str, data_path: str, output_dir: str = "output") -> Di
                                     "metrics": m_tr,
                                 }
 
-                        m_te = _metrics_for(parts["test"], arrays_1s, exit_cfg, fee_bps, conservative)
+                        m_te = _metrics_for(
+                            parts["test"], arrays_1s, exit_cfg, fee_bps, conservative,
+                            max_gap_sec=max_gap_sec,
+                        )
                         row = {**sk, **exit_cfg, "fold": f}
                         row.update({f"test_{k}": v for k, v in m_te.items()})
                         all_test_rows.append(row)
@@ -479,6 +492,7 @@ def optimize(config_path: str, data_path: str, output_dir: str = "output") -> Di
         "max_drawdown_pct": max_drawdown_pct,
         "min_expectancy_pct": min_expectancy_pct,
         "min_total_trades": min_total_trades,
+        "max_gap_sec": max_gap_sec,
         "grid_size": len(grid),
         "signal_param_sets": len(signal_keys),
         "exit_param_sets": len(exit_keys),

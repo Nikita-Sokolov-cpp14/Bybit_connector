@@ -86,6 +86,7 @@ def run_backtest(
     exit_score_threshold: float = 0.0,
     take_profit_arr: Optional[np.ndarray] = None,
     stop_loss_arr: Optional[np.ndarray] = None,
+    max_gap_sec: Optional[float] = None,
 ) -> BacktestResult:
     """
     Event-driven backtest.
@@ -108,6 +109,11 @@ def run_backtest(
 
     ``take_profit_arr`` / ``stop_loss_arr`` allow per-signal TP/SL (e.g. a
     volatility-adaptive rule). They must have the same length as ``sig_dir``.
+
+    ``max_gap_sec``: if a data gap larger than this is found inside the holding
+    window, the trade is closed at the last available 1s close before the gap
+    with reason ``gap``. This prevents carrying a position across a multi-hour
+    data outage. TP/SL hit before the gap still take priority.
     """
     n_signals = len(sig_dir)
     if n_signals == 0:
@@ -137,6 +143,16 @@ def run_backtest(
         exit_score_px = np.asarray(exit_score_px, dtype=np.float64)
         if not (len(exit_score_ts) == len(exit_score) == len(exit_score_px)):
             raise ValueError("exit score arrays must have the same length")
+
+    next_gap = None
+    if max_gap_sec is not None and n1 > 1:
+        gap_mask = (ts1[1:] - ts1[:-1]) > int(float(max_gap_sec) * 1000)
+        next_gap = np.full(n1, n1, dtype=np.int64)
+        nxt = n1
+        for i in range(n1 - 2, -1, -1):
+            if gap_mask[i]:
+                nxt = i
+            next_gap[i] = nxt
 
     fee = fee_bps / 10000.0
     hold_ms = int(max_hold_sec) * 1000
@@ -267,6 +283,17 @@ def run_backtest(
                         reason = "signal"
                         hold_sec = max(0, (exit_ts - e_ts) // 1000)
 
+        # Data-gap exit: close at the last bar before a large outage.
+        if next_gap is not None and e0 < n1:
+            g = int(next_gap[e0])
+            if g < e1:
+                gap_exit_ts = int(ts1[g]) + 1000
+                if gap_exit_ts < exit_ts:
+                    exit_ts = gap_exit_ts
+                    exit_px = float(close1[g])
+                    reason = "gap"
+                    hold_sec = max(0, (exit_ts - e_ts) // 1000)
+
         gross = direction * (exit_px / e_px - 1.0)
         pnl_pct = (gross - 2.0 * fee) * 100.0
 
@@ -341,6 +368,16 @@ def run_backtest_trailing(
     n1 = len(ts1)
     if n1 == 0:
         return EMPTY_RESULT
+
+    next_gap = None
+    if max_gap_sec is not None and n1 > 1:
+        gap_mask = (ts1[1:] - ts1[:-1]) > int(float(max_gap_sec) * 1000)
+        next_gap = np.full(n1, n1, dtype=np.int64)
+        nxt = n1
+        for i in range(n1 - 2, -1, -1):
+            if gap_mask[i]:
+                nxt = i
+            next_gap[i] = nxt
 
     fee = fee_bps / 10000.0
     hold_ms = int(max_hold_sec) * 1000

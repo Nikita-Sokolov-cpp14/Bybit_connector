@@ -53,13 +53,15 @@ def main() -> None:
         "--thresholds",
         default="0.80,0.85,0.90,0.95,1.00,1.05,1.10,1.15,1.20,1.25,1.30,1.40,1.50",
     )
+    p.add_argument("--max-gap-sec", type=float, default=3600.0,
+                   help="reset PFD/backtest at data gaps larger than this (seconds)")
     p.add_argument("--out", default="output/research")
     args = p.parse_args()
 
     df = load_aggregated_1s(args.data)
     arrays_1s = df_to_arrays(df)
     d = aggregate_intervals(df, args.interval)
-    comp = compute_pfd_components(d, args.window, "vwap")
+    comp = compute_pfd_components(d, args.window, "vwap", max_gap_sec=args.max_gap_sec)
     signal = compute_signals_from_components(
         d,
         comp,
@@ -72,7 +74,8 @@ def main() -> None:
         intz_weight=1.0,
     )
     regime = compute_regime_features(
-        d, comp, price_source="vwap", autocorr_window=0, vol_window=args.vol_window
+        d, comp, price_source="vwap", autocorr_window=0, vol_window=args.vol_window,
+        max_gap_sec=args.max_gap_sec,
     )
     vr = regime["vol_ratio"]
     signal = np.where(np.isfinite(vr) & (vr >= args.vol_min), signal, 0).astype(np.int8)
@@ -106,6 +109,7 @@ def main() -> None:
                     ts[idx], signal[idx], px[idx], arrays_1s,
                     float(fixed_tp), 0.005, args.max_hold_sec,
                     args.fee_bps, True, te_s, te_e,
+                    max_gap_sec=args.max_gap_sec,
                 )
             else:
                 calm = np.isfinite(vr[idx]) & (vr[idx] < threshold)
@@ -117,6 +121,7 @@ def main() -> None:
                     args.fee_bps, True, te_s, te_e,
                     take_profit_arr=tp,
                     stop_loss_arr=sl,
+                    max_gap_sec=args.max_gap_sec,
                 )
             trades = res.to_frame()
             if trades.empty:

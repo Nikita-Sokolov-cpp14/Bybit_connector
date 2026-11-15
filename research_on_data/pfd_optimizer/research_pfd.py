@@ -38,12 +38,16 @@ def main() -> None:
     p.add_argument("--trend-emas", default="0,120,360", help="EMA spans in intervals (0=off)")
     p.add_argument("--fee-bps", type=float, default=16.0)
     p.add_argument("--blocks", type=int, default=5, help="chronological blocks for stability")
+    p.add_argument("--max-gap-sec", type=float, default=3600.0,
+                   help="reset rolling features at data gaps larger than this (seconds)")
     p.add_argument("--out", default="output/research")
     args = p.parse_args()
 
     data = load_aggregated_1s(args.data)
     d = aggregate_intervals(data, args.interval)
-    comp = compute_pfd_components(d, args.window, args.price_source)
+    comp = compute_pfd_components(
+        d, args.window, args.price_source, max_gap_sec=args.max_gap_sec
+    )
     prices = (
         d["vwap_last"].to_numpy(dtype=np.float64)
         if args.price_source == "vwap"

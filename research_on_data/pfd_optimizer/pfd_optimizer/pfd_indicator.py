@@ -88,41 +88,28 @@ def _rolling_mean_std(values: np.ndarray, window: int) -> tuple[np.ndarray, np.n
     return mean, std
 
 
-def compute_pfd_components(
-    df_intervals: pd.DataFrame,
+def _segment_slices(ts: np.ndarray, max_gap_sec: float | None) -> list[tuple[int, int]]:
+    """Split interval indices into segments separated by gaps > max_gap_sec."""
+    n = len(ts)
+    if n == 0:
+        return []
+    if max_gap_sec is None or n < 2:
+        return [(0, n)]
+    diffs = np.diff(np.asarray(ts, dtype=np.int64)) / 1000.0
+    breaks = np.flatnonzero(diffs > float(max_gap_sec)) + 1
+    starts = np.r_[0, breaks]
+    ends = np.r_[breaks, n]
+    return [(int(a), int(b)) for a, b in zip(starts, ends) if b > a]
+
+
+def _compute_components_arrays(
+    prices: np.ndarray,
+    flow: np.ndarray,
     window_size: int,
-    price_source: str = "vwap",
 ) -> dict[str, np.ndarray]:
-    """
-    Compute the PFD components exactly as in the C++ implementation.
-
-    For interval i >= W:
-      tr       = p[i] / p[i-W] - 1
-      rets     = p[j] / p[j-1] - 1, j = i-W+1 .. i        (W values)
-      sig_px   = std(rets, ddof=1) * sqrt(W)
-      mean_f   = mean(flow[i-W:i])                          (last W values)
-      std_f    = std(flow[i-W:i], ddof=1)
-      pz       = tr / sig_px
-      intz     = mean_f * sqrt(W) / std_f
-      comb     = pz - intz
-
-    Intervals before the buffers are full get comb = 0.
-    Guard: sig_px < 1e-9 or std_f < 1e-9 -> comb = 0.
-    """
+    """Compute PFD arrays for one continuous segment (no gaps inside)."""
     W = int(window_size)
-    if W < 2:
-        raise ValueError("window_size must be >= 2")
-
-    out = df_intervals
-    n = len(out)
-    if price_source == "close":
-        prices = out["close_last"].to_numpy(dtype=np.float64)
-    elif price_source == "vwap":
-        prices = out["vwap_last"].to_numpy(dtype=np.float64)
-    else:
-        raise ValueError("price_source must be 'vwap' or 'close'")
-
-    flow = out["flow"].to_numpy(dtype=np.float64)
+    n = len(prices)
 
     tr = np.zeros(n, dtype=np.float64)
     pz = np.zeros(n, dtype=np.float64)
@@ -131,6 +118,7 @@ def compute_pfd_components(
     std_flow = np.zeros(n, dtype=np.float64)
     mean_flow = np.zeros(n, dtype=np.float64)
     valid = np.zeros(n, dtype=bool)
+    comb = np.zeros(n, dtype=np.float64)
 
     if n <= W:
         return {
@@ -141,7 +129,7 @@ def compute_pfd_components(
             "std_flow": std_flow,
             "mean_flow": mean_flow,
             "valid": valid,
-            "comb": np.zeros(n, dtype=np.float64),
+            "comb": comb,
         }
 
     # rets[k] is the return ending at interval k+1.
@@ -169,8 +157,6 @@ def compute_pfd_components(
     # `valid` keeps the original C++ guard (both price and flow defined).
     both_idx = idx[good_px & good_flow]
     valid[both_idx] = True
-
-    comb = np.zeros(n, dtype=np.float64)
     comb[both_idx] = pz[both_idx] - intz[both_idx]
 
     return {
@@ -185,6 +171,68 @@ def compute_pfd_components(
     }
 
 
+def compute_pfd_components(
+    df_intervals: pd.DataFrame,
+    window_size: int,
+    price_source: str = "vwap",
+    max_gap_sec: float | None = None,
+) -> dict[str, np.ndarray]:
+    """
+    Compute the PFD components exactly as in the C++ implementation.
+
+    For interval i >= W:
+      tr       = p[i] / p[i-W] - 1
+      rets     = p[j] / p[j-1] - 1, j = i-W+1 .. i        (W values)
+      sig_px   = std(rets, ddof=1) * sqrt(W)
+      mean_f   = mean(flow[i-W:i])                          (last W values)
+      std_f    = std(flow[i-W:i], ddof=1)
+      pz       = tr / sig_px
+      intz     = mean_f * sqrt(W) / std_f
+      comb     = pz - intz
+
+    If ``max_gap_sec`` is set, the series is split into continuous segments
+    separated by gaps larger than this threshold. Each segment starts with its
+    own warmup (first W intervals invalid), so a multi-hour data outage does
+    not contaminate the rolling windows or produce a signal immediately after
+    the gap.
+    """
+    W = int(window_size)
+    if W < 2:
+        raise ValueError("window_size must be >= 2")
+
+    out = df_intervals
+    if price_source == "close":
+        prices = out["close_last"].to_numpy(dtype=np.float64)
+    elif price_source == "vwap":
+        prices = out["vwap_last"].to_numpy(dtype=np.float64)
+    else:
+        raise ValueError("price_source must be 'vwap' or 'close'")
+
+    flow = out["flow"].to_numpy(dtype=np.float64)
+    n = len(out)
+
+    result = {
+        "tr": np.zeros(n, dtype=np.float64),
+        "pz": np.zeros(n, dtype=np.float64),
+        "intz": np.zeros(n, dtype=np.float64),
+        "sig_px": np.zeros(n, dtype=np.float64),
+        "std_flow": np.zeros(n, dtype=np.float64),
+        "mean_flow": np.zeros(n, dtype=np.float64),
+        "valid": np.zeros(n, dtype=bool),
+        "comb": np.zeros(n, dtype=np.float64),
+    }
+    if n == 0:
+        return result
+
+    segments = _segment_slices(out["ts_interval"].to_numpy(dtype=np.int64), max_gap_sec)
+    for a, b in segments:
+        part = _compute_components_arrays(prices[a:b], flow[a:b], W)
+        for key, values in part.items():
+            result[key][a:b] = values
+
+    return result
+
+
 def _ema(values: np.ndarray, span: int) -> np.ndarray:
     return pd.Series(values).ewm(span=span, adjust=False).mean().to_numpy(dtype=np.float64)
 
@@ -195,6 +243,7 @@ def compute_regime_features(
     price_source: str = "vwap",
     autocorr_window: int = 0,
     vol_window: int = 0,
+    max_gap_sec: float | None = None,
 ) -> dict[str, np.ndarray]:
     """
     Causal regime features used by the optional filters.
@@ -203,37 +252,51 @@ def compute_regime_features(
       Positive -> trending/continuation regime, negative -> mean-reverting.
     - vol_ratio: current PFD price volatility divided by its rolling median.
       <1 = quiet regime, >1 = volatile regime.
+
+    If ``max_gap_sec`` is set, rolling windows are reset at data gaps, matching
+    the segment reset in ``compute_pfd_components``.
     """
     out: dict[str, np.ndarray] = {}
     n = len(df_intervals)
+    if n == 0:
+        return out
+
+    segments = _segment_slices(df_intervals["ts_interval"].to_numpy(dtype=np.int64), max_gap_sec)
+    prices = (
+        df_intervals["vwap_last"].to_numpy(dtype=np.float64)
+        if price_source == "vwap"
+        else df_intervals["close_last"].to_numpy(dtype=np.float64)
+    )
 
     if autocorr_window and autocorr_window > 2:
-        prices = (
-            df_intervals["vwap_last"].to_numpy(dtype=np.float64)
-            if price_source == "vwap"
-            else df_intervals["close_last"].to_numpy(dtype=np.float64)
-        )
-        r = pd.Series(prices).pct_change()
-        y = r.shift(1)
+        ac = np.full(n, np.nan, dtype=np.float64)
         w = int(autocorr_window)
-        minp = w
-        mx = r.rolling(w, min_periods=minp).mean()
-        my = y.rolling(w, min_periods=minp).mean()
-        cov = (r * y).rolling(w, min_periods=minp).mean() - mx * my
-        vx = r.rolling(w, min_periods=minp).var(ddof=0)
-        vy = y.rolling(w, min_periods=minp).var(ddof=0)
-        denom = np.sqrt(vx * vy)
-        ac = cov / denom
-        ac = ac.replace([np.inf, -np.inf], np.nan).to_numpy(dtype=np.float64)
+        for a, b in segments:
+            r = pd.Series(prices[a:b]).pct_change()
+            y = r.shift(1)
+            minp = w
+            mx = r.rolling(w, min_periods=minp).mean()
+            my = y.rolling(w, min_periods=minp).mean()
+            cov = (r * y).rolling(w, min_periods=minp).mean() - mx * my
+            vx = r.rolling(w, min_periods=minp).var(ddof=0)
+            vy = y.rolling(w, min_periods=minp).var(ddof=0)
+            denom = np.sqrt(vx * vy)
+            part = cov / denom
+            part = part.replace([np.inf, -np.inf], np.nan).to_numpy(dtype=np.float64)
+            ac[a:b] = part
         out["autocorr"] = ac
 
     if vol_window and vol_window > 2:
-        vol = np.asarray(comp["sig_px"], dtype=np.float64)
+        vol_ratio = np.full(n, np.nan, dtype=np.float64)
         w = int(vol_window)
-        med = pd.Series(vol).rolling(w, min_periods=w).median().to_numpy()
-        ratio = np.full(n, np.nan, dtype=np.float64)
-        np.divide(vol, med, out=ratio, where=med > 0)
-        out["vol_ratio"] = ratio
+        vol_all = np.asarray(comp["sig_px"], dtype=np.float64)
+        for a, b in segments:
+            vol = vol_all[a:b]
+            med = pd.Series(vol).rolling(w, min_periods=w).median().to_numpy()
+            ratio = np.full(b - a, np.nan, dtype=np.float64)
+            np.divide(vol, med, out=ratio, where=med > 0)
+            vol_ratio[a:b] = ratio
+        out["vol_ratio"] = vol_ratio
 
     return out
 
@@ -387,10 +450,11 @@ def compute_pfd_signals(
     vol_window: int = 0,
     vol_ratio_min: float = 0.0,
     vol_ratio_max: float = 1e9,
+    max_gap_sec: float | None = None,
 ) -> pd.DataFrame:
     """Compatibility wrapper: returns ``df_intervals`` with PFD columns + signal."""
     out = df_intervals.copy()
-    comp = compute_pfd_components(out, window_size, price_source)
+    comp = compute_pfd_components(out, window_size, price_source, max_gap_sec=max_gap_sec)
     out["tr"] = comp["tr"]
     out["pz"] = comp["pz"]
     out["intz"] = comp["intz"]
@@ -403,6 +467,7 @@ def compute_pfd_signals(
         price_source=price_source,
         autocorr_window=autocorr_window,
         vol_window=vol_window,
+        max_gap_sec=max_gap_sec,
     )
     out["signal"] = compute_signals_from_components(
         out,

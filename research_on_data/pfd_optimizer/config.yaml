@@ -1,6 +1,7 @@
 # Full grid search (default spec).
 walk_forward:
   n_folds: 7
+  max_gap_sec: 3600   # reset indicator/warmup and close trades at data gaps > 1h
   walk_forward_mode: rolling   # expanding or rolling
   objective: sharpe            # sharpe, profit_factor, net_pnl, calmar
   # train_days: 5              # optional, default: total_days // (n_folds + 1)

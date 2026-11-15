@@ -238,6 +238,23 @@ It is saved in `config_expectancy_best.yaml`. This is an ex-post evaluation
 on 36 days; fold 4 is negative and the sample is small, so out-of-sample
 validation is required.
 
+## Data gaps
+
+`max_gap_sec` (default 3600 in all configs) makes the research gap-aware:
+
+- PFD components and volatility/autocorrelation regimes are reset at segments
+  separated by gaps larger than `max_gap_sec`;
+- the first W intervals after a gap are warmup again;
+- a backtest position that reaches a data gap is closed at the last 1s close
+  before the gap (reason `gap`);
+- new entries after a gap are suppressed until warmup is complete.
+
+On the 60-day file with a 31.7h gap (2026-11-11 -> 2026-11-12), the current
+TP 2% / SL 0.5% variant gives 40 trades, mean net +1.036%, median +1.332%,
+mean win 46.2%, 66.7% profitable folds, median Sharpe 0.514. Without gap
+handling it would include one extra spurious post-gap trade (-0.82%) and show
+mean +0.945%, median +1.110%, Sharpe 0.458. See `PFD_REPORT.txt` section 4.13.
+
 ## Re-optimization on the 51-day file (2026-11-06)
 
 The expectancy grid was re-run with 8 rolling 6/6 folds (10,368 configs,

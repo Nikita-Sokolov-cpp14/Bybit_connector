@@ -217,3 +217,17 @@ else: signal = 0
   кандидаты для forward-теста.
 - Результаты: pfd_optimizer/output/research/reopt51/
   Отчет: PFD_REPORT.txt, раздел 4.12.
+
+Дополнение по gap handling (2026-11-15):
+- В файле 60 дней, найден пропуск 2026-11-11 07:20 -> 2026-11-12 15:04 (31.73ч).
+- Добавлен max_gap_sec (3600с) в Python research: PFD components/vol/autocorr
+  сбрасываются на границе сегментов; бэктест закрывает позицию перед gap;
+  новые входы после gap подавляются до warmup.
+- Текущий TP2/SL0.5 с gap handling: 40 сделок, mean net +1.036%, median +1.332%,
+  mean win 46.2%, 66.7% прибыльных фолдов, median Sharpe 0.514, DD 0.913%.
+- Без gap handling: 41 сделка, mean +0.945%, median +1.110%, Sharpe 0.458.
+  Лишняя сделка после gap дала -0.82%.
+- Позиций, попавших прямо на gap, не было (gap_count=0).
+- Вывод: gap handling ничего не сломал; результат даже чище.
+- C++ не менял.
+- Отчёт: PFD_REPORT.txt, раздел 4.13.
