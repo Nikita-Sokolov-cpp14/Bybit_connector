@@ -70,6 +70,7 @@ add_subdirectory(utils)
 add_subdirectory(trading_strategy)
 add_subdirectory(loger)
 add_subdirectory(check_place_orders)
+add_subdirectory(aggregate_public_trades)
 
 add_executable(${PROJECT_NAME})
 

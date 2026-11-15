@@ -23,7 +23,6 @@
 #include "utils/config.h"
 #include "utils/ini_reader.h"
 #include "trading_strategy/base_trading_strategy.h"
-#include "loger/loger.h"
 
 namespace beast = boost::beast; // from <boost/beast.hpp>
 namespace http = beast::http; // from <boost/beast/http.hpp>
@@ -79,7 +78,6 @@ private:
     std::unique_ptr<std::jthread> privateThread_;
     std::unique_ptr<std::jthread> orderSenderThread_;
     std::atomic<BaseTradingStrategy *> tradingStrategy_ {nullptr};
-    Logger loger_;
 
     ssl::context createSSLContext();
 
@@ -101,9 +99,4 @@ private:
 
     void setStrategyOrderSender();
     void setOrderSenderResultCallback();
-
-    void logPublicTrades(const PublicTrade &publicTrade);
-    void logPublicTradeData(const uint64_t ts, const double midPrice, const PublicTrade::Data &publicTrade);
-
-    void writeHeaderlogPublicTrade();
 };
