@@ -29,7 +29,7 @@ static const size_t averrageAgrCount = 7200;
 static const size_t obiAgrWindowSizePrev = 2700;
 
 // Объем
-static const double defaultQty = 0.001; // TODO: Пока для BTC
+static const double defaultQty = 0.01; // TODO: Пока для BTC
 
 //! ============================================================================
 //! PFD intraday-to-swing: основной вариант из offline walk-forward.
