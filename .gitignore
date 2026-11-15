@@ -30,3 +30,10 @@ log_files/
 research_on_data/aggregated_1s/
 research_on_data/pfd_optimizer/output_debug/
 research_on_data/pfd_optimizer/output/
+
+# Historical public-trade loaders
+*/aggregate_1s.csv
+*/*.part
+**/aggregate_1s.csv
+**/*.part
+__pycache__/
