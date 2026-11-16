@@ -9,74 +9,81 @@ def aggregate_intervals(df_1s: pd.DataFrame, interval_sec: int) -> pd.DataFrame:
     """
     Aggregate 1s data into buckets of ``interval_sec`` seconds.
 
+    Uses NumPy ``reduceat`` instead of pandas groupby to keep memory low on
+    multi-year files. The input must be sorted by ``ts``.
+
     Columns of the result:
     - ts_interval: bucket start, ms UTC
     - buy_vol_acc, sell_vol_acc: sums over the bucket
     - flow: (buy-sell)/(buy+sell) if sum > 1e-12 else 0
     - high_max, low_min: extremes inside the bucket
-    - open_first, close_last, vwap_last: first open / last close / last vwap
+    - close_last, vwap_last: last close / last vwap
     - close_last_ts: ts of the last 1s bar in the bucket (entry timestamp)
     - count_sec: number of 1s bars in the bucket (data gaps are not filled)
     """
     if interval_sec <= 0:
         raise ValueError("interval_sec must be positive")
+
+    columns = [
+        "ts_interval",
+        "buy_vol_acc",
+        "sell_vol_acc",
+        "flow",
+        "high_max",
+        "low_min",
+        "close_last",
+        "vwap_last",
+        "close_last_ts",
+        "count_sec",
+    ]
     if df_1s.empty:
-        return pd.DataFrame(
-            columns=[
-                "ts_interval",
-                "buy_vol_acc",
-                "sell_vol_acc",
-                "flow",
-                "high_max",
-                "low_min",
-                "open_first",
-                "close_last",
-                "vwap_last",
-                "close_last_ts",
-                "count_sec",
-            ]
-        )
+        return pd.DataFrame(columns=columns)
+
+    ts = df_1s["ts"].to_numpy(dtype=np.int64, copy=False)
+    n = len(ts)
+    if n == 0:
+        return pd.DataFrame(columns=columns)
 
     iv_ms = int(interval_sec) * 1000
-    d = df_1s[["ts", "open", "high", "low", "close", "vwap", "buy_vol", "sell_vol"]].copy()
-    d["ts_interval"] = (d["ts"] // iv_ms) * iv_ms
+    bucket = (ts // iv_ms) * iv_ms
 
-    grouped = d.groupby("ts_interval", sort=True).agg(
-        buy_vol_acc=("buy_vol", "sum"),
-        sell_vol_acc=("sell_vol", "sum"),
-        high_max=("high", "max"),
-        low_min=("low", "min"),
-        open_first=("open", "first"),
-        close_last=("close", "last"),
-        vwap_last=("vwap", "last"),
-        close_last_ts=("ts", "last"),
-        count_sec=("ts", "size"),
-    )
-    grouped = grouped.reset_index()
+    # ts is sorted, so buckets are non-decreasing. Avoid np.unique/sort.
+    change = np.empty(n, dtype=bool)
+    change[0] = True
+    if n > 1:
+        np.not_equal(bucket[1:], bucket[:-1], out=change[1:])
+    starts = np.flatnonzero(change)
+    ends = np.r_[starts[1:], n]
 
-    buy = grouped["buy_vol_acc"].to_numpy(dtype=np.float64)
-    sell = grouped["sell_vol_acc"].to_numpy(dtype=np.float64)
-    total = buy + sell
+    high = df_1s["high"].to_numpy(dtype=np.float64, copy=False)
+    low = df_1s["low"].to_numpy(dtype=np.float64, copy=False)
+    close = df_1s["close"].to_numpy(dtype=np.float64, copy=False)
+    vwap = df_1s["vwap"].to_numpy(dtype=np.float64, copy=False)
+    buy = df_1s["buy_vol"].to_numpy(dtype=np.float64, copy=False)
+    sell = df_1s["sell_vol"].to_numpy(dtype=np.float64, copy=False)
+
+    buy_acc = np.add.reduceat(buy, starts)
+    sell_acc = np.add.reduceat(sell, starts)
+    total = buy_acc + sell_acc
     flow = np.zeros_like(total)
-    np.divide(buy - sell, total, out=flow, where=total > 1e-12)
-    grouped["flow"] = flow
+    np.divide(buy_acc - sell_acc, total, out=flow, where=total > 1e-12)
 
-    # A stable, predictable column order.
-    return grouped[
-        [
-            "ts_interval",
-            "buy_vol_acc",
-            "sell_vol_acc",
-            "flow",
-            "high_max",
-            "low_min",
-            "open_first",
-            "close_last",
-            "vwap_last",
-            "close_last_ts",
-            "count_sec",
-        ]
-    ]
+    last = ends - 1
+    return pd.DataFrame(
+        {
+            "ts_interval": bucket[starts],
+            "buy_vol_acc": buy_acc,
+            "sell_vol_acc": sell_acc,
+            "flow": flow,
+            "high_max": np.maximum.reduceat(high, starts),
+            "low_min": np.minimum.reduceat(low, starts),
+            "close_last": close[last],
+            "vwap_last": vwap[last],
+            "close_last_ts": ts[last],
+            "count_sec": ends - starts,
+        },
+        columns=columns,
+    )
 
 
 def _rolling_mean_std(values: np.ndarray, window: int) -> tuple[np.ndarray, np.ndarray]:

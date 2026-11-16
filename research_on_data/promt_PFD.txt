@@ -231,3 +231,81 @@ else: signal = 0
 - Вывод: gap handling ничего не сломал; результат даже чище.
 - C++ не менял.
 - Отчёт: PFD_REPORT.txt, раздел 4.13.
+
+Дополнение по 2-летним данным (2026-11-16):
+- Файл: research_on_data/data_loader/BTCUSDT/aggregate_1s.csv,
+  55.26M строк, 805 дней, gap handling + recency half-life 180д.
+- Текущий live-вариант на 2 годах УБЫТОЧЕН: mean net -16.13%/45д,
+  median -18.21%, 20% прибыльных фолдов.
+- Stage 1: 4 608 конфигов, 46 080 бэктестов. Нет конфига с >=100 сделками
+  и положительным mean weighted expectancy.
+- Stage 2 exit-refinement: новый кандидат W360 sigma2.5 confirm1
+  intz_weight=0 (pure pz), vol filter off, TP5%/SL1%/hold12h:
+  61 сделка (~4.1/мес), mean net +0.693%/фолд, median +0.760%,
+  weighted expectancy +0.107%/сделку, median PF 1.18,
+  max losing streak 3, DD 3.41%, 60% прибыльных фолдов.
+  Более активный: confirm=0, 73 сделки (~5.1/мес), mean +0.122%/фолд,
+  median +0.796%, PF 1.19, max streak 2.5, DD 4.02%.
+- Adaptive TP на старом сигнале на 2 годах убыточен (-14.5...-16.3%/фолд).
+- Вывод: старый вариант не устойчив; новый кандидат - только для
+  forward/paper-test, не для немедленного live.
+- Конфиги: config_2y_candidate.yaml, config_2y_candidate_more_trades.yaml
+- Отчет: PFD_REPORT.txt, раздел 4.14; результаты в output/research/2y/
+
+Дополнение по recent-regime (2026-11-16):
+- Фокус на последних 180 днях, recency half-life 30 дней, train60/test20,
+  6 фолдов, 13 824 конфига.
+- Текущий live-вариант даже в последних 6 мес: mean net -3.45%/20д,
+  median -0.93%, 50% прибыльных; первые 3 фолда минус, последние 3 плюс.
+- C3 (config_recent_candidate.yaml): W120 sigma2.5 confirm1 intz0
+  vol>=0.8 TP5/SL2/hold12. 32 сделки (~8/мес), mean +1.544%/20д,
+  median +1.456%, PF1.41, max streak2, DD1.16%, 83.3% прибыльных.
+  Но 30/32 выходов timeout; на 2 годах mean -3.78%/45д, последние 3 фолда плюс.
+- C1 (max return): 31 сделка, mean +2.487%/20д, median +2.846%, PF2.91,
+  max streak2.5, DD1.50%, 66.7% прибыльных.
+- C2 (max trades): 114 сделок (~29/мес), mean +1.422%/20д, median +2.441%,
+  PF1.31, max streak3, DD5.80%, 66.7% прибыльных.
+- Вывод: recent-regime стратегия работает, но это не универсальный edge;
+  нужна периодическая переоптимизация/regime-monitor.
+- Файлы: config_recent_candidate.yaml, config_recent_max_return.yaml,
+  config_recent_high_trades.yaml; отчет PFD_REPORT.txt 4.15.
+
+Дополнение по последним 3 месяцам (2026-11-16):
+- Окно 2026-08-15...2026-11-14, train30/test10, 6 фолдов, recency 14д.
+- Текущий TP2/SL0.5: все 6 фолдов прибыльные, mean net +2.201%/10д,
+  median +1.247%, 48 сделок, win 47.1%, median Sharpe 0.387, DD 1.640%.
+  Последние 3 фолда: +1.308% mean, 100% прибыльных, 24 сделки.
+  Последний фолд: 15 сделок, win 33.3%, net +1.123%, PF 1.15, DD 2.538%.
+- C1 (max return): 13 сделок, +3.034% mean, но всего 3 сделки в последнем фолде.
+- C2 (max trades): 59 сделок, +1.814% mean, median +0.595%, DD до 6%.
+- C3 (recent candidate): 17 сделок, +1.047% mean, только 50% прибыльных фолдов.
+- Вывод: "ничего лучшего за 2-3 месяца" подтверждается; текущий вариант -
+  лучший баланс. C++ не менял.
+- Отчет: PFD_REPORT.txt, раздел 4.16; файлы output/research/recent/last3m/
+
+Дополнение по еженедельной адаптации (2026-11-16):
+- Проверена схема: recent400, train30/test7, 52 недели, retrain каждую неделю
+  на прошлом месяце, 9216 конфигов, recency 14д.
+- fixed current: 410 сделок, mean -2.412%/нед, 28.8% прибыльных недель.
+- weekly adaptive min3: 77 сделок, mean -0.226%/нед, 23.1% прибыльных,
+  16 недель без сделок.
+- weekly adaptive min10: 189 сделок, mean -0.826%/нед, 29.4% прибыльных.
+- Последние 8 недель: fixed +0.756%, adaptive min3 -0.064%, min10 -0.193%.
+- Вывод: гипотеза НЕ подтвердилась; месячное окно слишком короткое,
+  weekly retrain переобучается. Нужны окно 3-6 мес, min20-30 train-сделок,
+  hysteresis, 1-2 параметра или ансамбль top-k.
+- Файлы: output/research/weekly/; отчет PFD_REPORT.txt 4.17. C++ не менял.
+
+Дополнение по weekly adaptation v2 (2026-11-16):
+- Схема: recent455, train90/test7, 52 недели, reduced grid sigma x TP,
+  min20/30 train trades, top5, dwell2/4, regime z-score trigger.
+- Результат: все режимы убыточны. top1 -0.191%/нед, top5 -0.206%/нед,
+  dwell2 -0.173%/нед, regime -0.188%/нед; прибыльных недель 3.8-5.8%.
+- min20 и min30 идентичны: фильтр почти всегда отсекает все; 42 события
+  выбора за 52 недели, почти все после week17; avg selected 0.13-0.29.
+- Regime log: 12 смен из 52, но switching не улучшил результат.
+- Top5 почти одинаковые (sigma3.5, TP2-5%), нет диверсификации.
+- Вывод: план не подтвердился; нужен новый базовый сигнал и regime-specific
+  обучение, а не переключение слабого PFD.
+- Файлы: output/research/weekly_adapt/; отчет PFD_REPORT.txt 4.18.
+- C++ не менял.

@@ -4,6 +4,7 @@
 # Top-10 expectancy table additionally requires >= 20 test trades in total.
 walk_forward:
   n_folds: 5
+  recency_half_life_days: 180   # newer trades get exponentially more weight
   max_gap_sec: 3600   # reset indicator/warmup and close trades at data gaps > 1h
   walk_forward_mode: rolling
   objective: expectancy

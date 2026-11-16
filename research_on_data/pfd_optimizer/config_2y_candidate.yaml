@@ -1,0 +1,43 @@
+# 2-year walk-forward candidate: pure pz, 6h window, 12h hold, wide TP.
+# Selected ex-post on 2024-09..2026-11 after recency-weighted optimization.
+walk_forward:
+  n_folds: 12
+  max_gap_sec: 3600
+  recency_half_life_days: 180
+  walk_forward_mode: rolling
+  objective: weighted_expectancy
+  train_days: 365
+  test_days: 45
+  min_trades: 5
+  min_win_rate: 0.0
+  min_profit_factor: 1.0
+  max_drawdown_pct: 20.0
+  min_expectancy_pct: 0.0
+  min_total_trades: 30
+
+backtest:
+  fee_bps: 16.0
+  conservative_intrabar: true
+
+params:
+  interval_sec: [60]
+  window_size: [360]
+  sigma: [2.5]
+  price_source: [vwap]
+  signal_mode: [momentum]
+  confirm_intervals: [1]
+  trend_ema_span: [0]
+  trend_filter_mode: [aligned]
+  direction: [both]
+  pz_weight: [1.0]
+  intz_weight: [0.0]
+  trend_strength_min: [0.0]
+  autocorr_window: [0]
+  autocorr_mode: [follow]
+  autocorr_threshold: [0.0]
+  vol_window: [0]
+  vol_ratio_min: [0.0]
+  vol_ratio_max: [1.0e9]
+  take_profit: [0.05]
+  stop_loss: [0.01]
+  max_hold_sec: [43200]

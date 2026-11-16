@@ -238,6 +238,102 @@ It is saved in `config_expectancy_best.yaml`. This is an ex-post evaluation
 on 36 days; fold 4 is negative and the sample is small, so out-of-sample
 validation is required.
 
+## Weekly adaptation v2 (3-month train, top-5, regime trigger)
+
+`research_weekly_adaptation.py` tests a 90-day train / 7-day test, 52 weeks,
+reduced grid (sigma x TP), min 20/30 train trades, top-5 ensemble, dwell
+hysteresis and a regime-change trigger based on weekly vol/trend/autocorr/volume
+z-scores.
+
+Result: **no profitable adaptation**. All modes lose:
+top1 -0.191%/week, top5 -0.206%/week, dwell2 -0.173%/week, regime-triggered
+-0.188%/week. Only 3.8-5.8% of weeks are profitable. The min20/30 filter is so
+strict that there are only 42 selection events in 52 weeks, and almost all are
+after week 17; average selected configs per week 0.13-0.29. Regime changes were
+detected (12/52), but switching did not help. Top-5 configs were nearly
+identical (sigma3.5, TP2-5%). See `PFD_REPORT.txt` 4.18.
+
+## Weekly rolling retraining (last ~400 days)
+
+Hypothesis: every week, re-optimize on the previous 30 days and trade the next
+week (52 weeks, train30/test7).
+
+| Variant | Trades | Mean net/week | Profitable weeks | Zero-trade weeks | DD |
+|---|---:|---:|---:|---:|---:|
+| fixed current | 410 | -2.412% | 28.8% | 0 | 3.28% |
+| weekly adaptive, min3 | 77 | -0.226% | 23.1% | 16 | 0.81% |
+| weekly adaptive, min10 | 189 | -0.826% | 29.4% | 2 | 2.32% |
+
+The hypothesis is **not supported**. Weekly retraining on a one-month window
+overfits: selected configs often have only 3-18 train trades and do not work on
+the next week. The min3 variant mostly stops trading; min10 is worse. Last 8
+weeks: fixed current +0.756%, adaptive min3 -0.064%, min10 -0.193%.
+
+Next ideas: longer training window (3-6 months), minimum 20-30 train trades,
+parameter hysteresis, optimize only 1-2 parameters, or ensemble top-k configs.
+Details: `PFD_REPORT.txt` 4.17.
+
+## Last 3 months check (2026-08-15 ... 2026-11-14)
+
+Current TP 2% / SL 0.5% on the last 90 days (train30/test10, 6 folds,
+recency half-life 14 days):
+
+- all 6 folds profitable (100%)
+- mean net +2.201% per 10-day fold, median +1.247%
+- 48 trades, win rate 47.1%, median Sharpe 0.387, median DD 1.640%
+- last 3 folds: mean +1.308%, 100% profitable, 24 trades
+- last fold (2026-11-04..11-13): 15 trades, win 33.3%, net +1.123%,
+  PF 1.15, DD 2.538%
+
+Comparison on the same window: C1 has higher mean (+3.034%) but only 13
+trades; C2 has more trades (59) but lower median/PF and higher DD; C3 is worse
+(50% profitable folds). The current variant remains the best balanced choice.
+See `PFD_REPORT.txt` section 4.16.
+
+## Recent-regime focus (last 180 days)
+
+`recent_days: 180` + `recency_half_life_days: 30` focuses the search on the
+last 6 months (train 60d, test 20d, 6 folds). The old live variant is still
+unstable there: mean net -3.45%/20d, 50% profitable folds; only the last 3
+folds are positive.
+
+A 13,824-config grid found three recent-regime candidates:
+
+| Config | Trades | Trades/mo | Mean net/20d | Median net | PF | Max losing streak | DD | Profitable folds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `config_recent_candidate.yaml` (C3) | 32 | ~8 | +1.544% | +1.456% | 1.41 | 2.0 | 1.16% | 83.3% |
+| `config_recent_max_return.yaml` (C1) | 31 | ~8 | +2.487% | +2.846% | 2.91 | 2.5 | 1.50% | 66.7% |
+| `config_recent_high_trades.yaml` (C2) | 114 | ~29 | +1.422% | +2.441% | 1.31 | 3.0 | 5.80% | 66.7% |
+
+C3 is the best balance: pure `pz`, W120, sigma2.5, confirm1, vol>=0.8,
+TP5%/SL2%/hold12h. It is a recent trend/drift capture (30/32 exits are
+timeouts) and on the full 2 years it loses (mean -3.78%/45d, last 3 folds
+positive). It must be treated as a regime-dependent strategy with periodic
+re-optimization, not a universal edge. Details: `PFD_REPORT.txt` 4.15.
+
+## 2-year validation (2024-09 ... 2026-11)
+
+The 55M-row file (`research_on_data/data_loader/BTCUSDT/aggregate_1s.csv`)
+shows that the old live variant W120/sigma3/intz1/TP2/SL0.5 is **not robust**:
+560 test trades, mean net -16.13%/45-day fold, median -18.21%, only 20%
+profitable folds. A 4,608-config search found no config with >=100 trades and
+positive mean weighted expectancy.
+
+A second exit-parameter refinement found a new candidate:
+
+- `config_2y_candidate.yaml`: W=360, sigma=2.5, confirm=1, pure `pz`
+  (`intz_weight=0`), vol filter off, TP=5%, SL=1%, hold=12h.
+- 61 trades over 450 test days (~4.1/month), mean net +0.693%/fold,
+  median +0.760%, mean weighted expectancy +0.107%/trade, median PF 1.18,
+  median max losing streak 3.0, median DD 3.41%, 60% profitable folds.
+- `config_2y_candidate_more_trades.yaml`: confirm=0, 73 trades (~5.1/month),
+  mean net +0.122%/fold, median +0.796%, median PF 1.19, max losing streak 2.5.
+- Adaptive TP on the old signal is still negative over 2 years (-14.5...-16.3%
+  mean net/fold). It does not rescue a base without edge.
+
+The new candidate is a paper/forward-test candidate, not a proven live
+replacement. Details: `PFD_REPORT.txt` section 4.14.
+
 ## Data gaps
 
 `max_gap_sec` (default 3600 in all configs) makes the research gap-aware:

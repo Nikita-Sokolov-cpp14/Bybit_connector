@@ -160,6 +160,8 @@ def _metrics_for(
     fee_bps: float,
     conservative: bool,
     max_gap_sec: float | None = None,
+    recency_half_life_days: float | None = None,
+    data_end_ts: int | None = None,
 ) -> dict:
     res = run_backtest(
         part["ts"],
@@ -176,8 +178,13 @@ def _metrics_for(
         max_gap_sec=max_gap_sec,
     )
     total_sec = max(0.0, (int(part["end"]) - int(part["start"])) / 1000.0)
+    period_days = total_sec / 86400.0
     in_pos = time_in_position_sec(res.entry_ts, res.exit_ts, part["start"], part["end"])
     trades_df = res.to_frame()
+    weights = None
+    if recency_half_life_days and recency_half_life_days > 0 and data_end_ts is not None and len(res.entry_ts):
+        age_days = (int(data_end_ts) - res.entry_ts.astype(np.int64)) / 86400000.0
+        weights = np.power(0.5, np.maximum(age_days, 0.0) / float(recency_half_life_days))
     return compute_metrics(
         trades_df,
         int(part["all_buy"]),
@@ -185,6 +192,8 @@ def _metrics_for(
         in_pos,
         total_sec,
         fee_bps=fee_bps,
+        recency_weights=weights,
+        period_days=period_days,
     )
 
 
@@ -224,6 +233,10 @@ def optimize(config_path: str, data_path: str, output_dir: str = "output") -> Di
     min_total_trades = int(wf_cfg.get("min_total_trades", 0))
     _max_gap = wf_cfg.get("max_gap_sec", 3600)
     max_gap_sec = float(_max_gap) if _max_gap is not None else None
+    _half_life = wf_cfg.get("recency_half_life_days", None)
+    recency_half_life_days = float(_half_life) if _half_life is not None else None
+    _recent_days = wf_cfg.get("recent_days", None)
+    recent_days = float(_recent_days) if _recent_days is not None else None
 
     bt_cfg = cfg.get("backtest", {})
     fee_bps = float(bt_cfg.get("fee_bps", 16.0))
@@ -234,7 +247,13 @@ def optimize(config_path: str, data_path: str, output_dir: str = "output") -> Di
         raise ValueError("Empty parameter grid")
 
     df1 = load_aggregated_1s(data_path)
+    if recent_days is not None and recent_days > 0:
+        cutoff = int(df1["ts"].max()) - int(recent_days * 86400000)
+        df1 = df1[df1["ts"] >= cutoff].copy()
+        if df1.empty:
+            raise ValueError("recent_days filter produced an empty dataset")
     arrays_1s = df_to_arrays(df1)
+    data_end_ts = int(df1["ts"].max())
     splits = _make_splits(
         int(df1["ts"].min()),
         int(df1["ts"].max()),
@@ -321,6 +340,8 @@ def optimize(config_path: str, data_path: str, output_dir: str = "output") -> Di
                         m_tr = _metrics_for(
                             parts["train"], arrays_1s, exit_cfg, fee_bps, conservative,
                             max_gap_sec=max_gap_sec,
+                            recency_half_life_days=recency_half_life_days,
+                            data_end_ts=data_end_ts,
                         )
                         score = score_metrics(
                             m_tr,
@@ -343,6 +364,8 @@ def optimize(config_path: str, data_path: str, output_dir: str = "output") -> Di
                         m_te = _metrics_for(
                             parts["test"], arrays_1s, exit_cfg, fee_bps, conservative,
                             max_gap_sec=max_gap_sec,
+                            recency_half_life_days=recency_half_life_days,
+                            data_end_ts=data_end_ts,
                         )
                         row = {**sk, **exit_cfg, "fold": f}
                         row.update({f"test_{k}": v for k, v in m_te.items()})
@@ -395,6 +418,10 @@ def optimize(config_path: str, data_path: str, output_dir: str = "output") -> Di
         for c in [
             "test_net_pnl_pct",
             "test_expectancy_pct",
+            "test_weighted_expectancy_pct",
+            "test_weighted_net_pnl_pct",
+            "test_trades_per_month",
+            "test_max_consecutive_losses",
             "test_num_trades",
             "test_win_rate",
             "test_profit_factor",
@@ -441,6 +468,15 @@ def optimize(config_path: str, data_path: str, output_dir: str = "output") -> Di
             mean_test_win_rate=("test_win_rate", "mean"),
             median_test_expectancy_pct=("test_expectancy_pct", "median"),
             mean_test_expectancy_pct=("test_expectancy_pct", "mean"),
+            median_test_weighted_expectancy_pct=("test_weighted_expectancy_pct", "median"),
+            mean_test_weighted_expectancy_pct=("test_weighted_expectancy_pct", "mean"),
+            median_test_weighted_net_pnl_pct=("test_weighted_net_pnl_pct", "median"),
+            mean_test_weighted_net_pnl_pct=("test_weighted_net_pnl_pct", "mean"),
+            median_test_trades_per_month=("test_trades_per_month", "median"),
+            mean_test_trades_per_month=("test_trades_per_month", "mean"),
+            median_test_max_consecutive_losses=("test_max_consecutive_losses", "median"),
+            mean_test_max_consecutive_losses=("test_max_consecutive_losses", "mean"),
+            median_test_max_consecutive_wins=("test_max_consecutive_wins", "median"),
             median_test_num_trades=("test_num_trades", "median"),
             total_test_trades=("test_num_trades", "sum"),
             median_test_profit_factor=("test_profit_factor", "median"),
@@ -478,6 +514,56 @@ def optimize(config_path: str, data_path: str, output_dir: str = "output") -> Di
         )
         exp.head(10).to_csv(outdir / "top10_expectancy.csv", index=False)
 
+        # Additional objective-oriented tables. All use the same basic risk
+        # filters as the expectancy table; positive weighted expectancy is
+        # additionally required for "trades/month", "low losing streak" and
+        # "composite" so that high-activity losing configs are not promoted.
+        base = summary.copy()
+        if min_total_trades > 0:
+            base = base[base["total_test_trades"] >= min_total_trades]
+        if min_profit_factor > 0:
+            base = base[base["median_test_profit_factor"] >= min_profit_factor]
+        if max_drawdown_pct is not None:
+            base = base[base["median_test_max_dd_pct"] <= max_drawdown_pct]
+
+        weighted = base.sort_values(
+            ["median_test_weighted_expectancy_pct", "median_test_weighted_net_pnl_pct"],
+            ascending=[False, False],
+        )
+        weighted.head(10).to_csv(outdir / "top10_weighted_expectancy.csv", index=False)
+
+        net = base.sort_values(
+            ["median_test_net_pnl_pct", "median_test_weighted_expectancy_pct"],
+            ascending=[False, False],
+        )
+        net.head(10).to_csv(outdir / "top10_net_pnl.csv", index=False)
+
+        positive = base[base["mean_test_weighted_expectancy_pct"] > 0].copy()
+        tpm = positive.sort_values(
+            ["median_test_trades_per_month", "median_test_weighted_expectancy_pct"],
+            ascending=[False, False],
+        )
+        tpm.head(10).to_csv(outdir / "top10_trades_per_month.csv", index=False)
+
+        low_streak = positive.sort_values(
+            ["median_test_max_consecutive_losses", "median_test_weighted_expectancy_pct"],
+            ascending=[True, False],
+        )
+        low_streak.head(10).to_csv(outdir / "top10_low_losing_streak.csv", index=False)
+
+        comp = positive.copy()
+        comp["composite_score"] = (
+            comp["mean_test_weighted_expectancy_pct"]
+            + 0.5 * np.log1p(comp["mean_test_trades_per_month"].clip(lower=0.0))
+            - 0.5 * comp["median_test_max_consecutive_losses"]
+            - 0.25 * comp["median_test_max_dd_pct"]
+        )
+        comp = comp.sort_values(
+            ["composite_score", "mean_test_weighted_expectancy_pct"],
+            ascending=[False, False],
+        )
+        comp.head(10).to_csv(outdir / "top10_composite.csv", index=False)
+
     meta = {
         "n_folds": n_folds,
         "walk_forward_mode": wf_mode,
@@ -493,6 +579,8 @@ def optimize(config_path: str, data_path: str, output_dir: str = "output") -> Di
         "min_expectancy_pct": min_expectancy_pct,
         "min_total_trades": min_total_trades,
         "max_gap_sec": max_gap_sec,
+        "recency_half_life_days": recency_half_life_days,
+        "recent_days": recent_days,
         "grid_size": len(grid),
         "signal_param_sets": len(signal_keys),
         "exit_param_sets": len(exit_keys),

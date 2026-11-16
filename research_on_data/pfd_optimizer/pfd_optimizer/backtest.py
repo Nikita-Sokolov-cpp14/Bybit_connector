@@ -144,15 +144,14 @@ def run_backtest(
         if not (len(exit_score_ts) == len(exit_score) == len(exit_score_px)):
             raise ValueError("exit score arrays must have the same length")
 
-    next_gap = None
+    gap_positions = None
     if max_gap_sec is not None and n1 > 1:
-        gap_mask = (ts1[1:] - ts1[:-1]) > int(float(max_gap_sec) * 1000)
-        next_gap = np.full(n1, n1, dtype=np.int64)
-        nxt = n1
-        for i in range(n1 - 2, -1, -1):
-            if gap_mask[i]:
-                nxt = i
-            next_gap[i] = nxt
+        key = f"gap_positions_{int(float(max_gap_sec))}"
+        gap_positions = arrays_1s.get(key)
+        if gap_positions is None:
+            gap_mask = (ts1[1:] - ts1[:-1]) > int(float(max_gap_sec) * 1000)
+            gap_positions = np.flatnonzero(gap_mask)
+            arrays_1s[key] = gap_positions
 
     fee = fee_bps / 10000.0
     hold_ms = int(max_hold_sec) * 1000
@@ -284,15 +283,17 @@ def run_backtest(
                         hold_sec = max(0, (exit_ts - e_ts) // 1000)
 
         # Data-gap exit: close at the last bar before a large outage.
-        if next_gap is not None and e0 < n1:
-            g = int(next_gap[e0])
-            if g < e1:
-                gap_exit_ts = int(ts1[g]) + 1000
-                if gap_exit_ts < exit_ts:
-                    exit_ts = gap_exit_ts
-                    exit_px = float(close1[g])
-                    reason = "gap"
-                    hold_sec = max(0, (exit_ts - e_ts) // 1000)
+        if gap_positions is not None and e0 < n1:
+            pos = int(np.searchsorted(gap_positions, e0, side="left"))
+            if pos < len(gap_positions):
+                g = int(gap_positions[pos])
+                if g < e1:
+                    gap_exit_ts = int(ts1[g]) + 1000
+                    if gap_exit_ts < exit_ts:
+                        exit_ts = gap_exit_ts
+                        exit_px = float(close1[g])
+                        reason = "gap"
+                        hold_sec = max(0, (exit_ts - e_ts) // 1000)
 
         gross = direction * (exit_px / e_px - 1.0)
         pnl_pct = (gross - 2.0 * fee) * 100.0
@@ -369,15 +370,14 @@ def run_backtest_trailing(
     if n1 == 0:
         return EMPTY_RESULT
 
-    next_gap = None
+    gap_positions = None
     if max_gap_sec is not None and n1 > 1:
-        gap_mask = (ts1[1:] - ts1[:-1]) > int(float(max_gap_sec) * 1000)
-        next_gap = np.full(n1, n1, dtype=np.int64)
-        nxt = n1
-        for i in range(n1 - 2, -1, -1):
-            if gap_mask[i]:
-                nxt = i
-            next_gap[i] = nxt
+        key = f"gap_positions_{int(float(max_gap_sec))}"
+        gap_positions = arrays_1s.get(key)
+        if gap_positions is None:
+            gap_mask = (ts1[1:] - ts1[:-1]) > int(float(max_gap_sec) * 1000)
+            gap_positions = np.flatnonzero(gap_mask)
+            arrays_1s[key] = gap_positions
 
     fee = fee_bps / 10000.0
     hold_ms = int(max_hold_sec) * 1000

@@ -15,6 +15,12 @@ OBJECTIVE_ALIASES = {
     "win_rate": "win_rate",
     "accuracy": "win_rate",
     "expectancy": "expectancy_pct",
+    "weighted_expectancy": "weighted_expectancy_pct",
+    "weighted_expectancy_pct": "weighted_expectancy_pct",
+    "weighted_net_pnl": "weighted_net_pnl_pct",
+    "weighted_net_pnl_pct": "weighted_net_pnl_pct",
+    "trades_per_month": "trades_per_month",
+    "tpm": "trades_per_month",
 }
 
 
@@ -54,6 +60,8 @@ def compute_metrics(
     in_pos_sec_total: float = 0.0,
     total_sec: float = 0.0,
     fee_bps: float = 16.0,
+    recency_weights: np.ndarray | None = None,
+    period_days: float | None = None,
 ) -> dict:
     """Per-fold metrics. Sharpe is per-trade: mean/std(ddof=1) * sqrt(N)."""
     empty = {
@@ -87,6 +95,14 @@ def compute_metrics(
         "signal_rate": 0.0,
         "trail_rate": 0.0,
         "gap_rate": 0.0,
+        "weighted_expectancy_pct": 0.0,
+        "weighted_net_pnl_pct": 0.0,
+        "weighted_win_rate": 0.0,
+        "weighted_profit_factor": 0.0,
+        "weighted_sharpe_trades": 0.0,
+        "trades_per_month": 0.0,
+        "max_consecutive_losses": 0,
+        "max_consecutive_wins": 0,
         "long_trades": 0,
         "short_trades": 0,
     }
@@ -146,8 +162,62 @@ def compute_metrics(
     long_n = int(np.sum(sides == 1)) if len(sides) else 0
     short_n = int(np.sum(sides == -1)) if len(sides) else 0
 
+    # Recency-weighted metrics: recent trades carry more weight.
+    if recency_weights is None:
+        w = np.ones(n, dtype=np.float64)
+    else:
+        w = np.asarray(recency_weights, dtype=np.float64)
+        if len(w) != n:
+            raise ValueError("recency_weights must match trades length")
+        w = np.where(np.isfinite(w) & (w > 0.0), w, 0.0)
+    wsum = float(np.sum(w))
+    if wsum > 0.0:
+        wmean = float(np.sum(w * pnl) / wsum)
+        wvar = float(np.sum(w * (pnl - wmean) ** 2) / wsum)
+        wstd = np.sqrt(max(wvar, 0.0))
+        wwin = float(np.sum(w[pnl > 0]) / wsum)
+        wpos = float(np.sum(w[pnl > 0] * pnl[pnl > 0]))
+        wneg = float(np.sum(w[pnl < 0] * pnl[pnl < 0]))
+        wpf = 999.0 if wneg <= -1e-12 and wpos > 0 else (wpos / -wneg if wneg < 0 else 0.0)
+        n_eff = (wsum * wsum) / float(np.sum(w * w)) if np.sum(w * w) > 0 else 0.0
+        wsharpe = wmean / wstd * np.sqrt(n_eff) if wstd > 1e-12 and n_eff > 1 else 0.0
+    else:
+        wmean = 0.0
+        wwin = 0.0
+        wpf = 0.0
+        wsharpe = 0.0
+
+    signs = pnl < 0
+    max_loss_streak = 0
+    cur = 0
+    for is_loss in signs:
+        if is_loss:
+            cur += 1
+            max_loss_streak = max(max_loss_streak, cur)
+        else:
+            cur = 0
+    max_win_streak = 0
+    cur = 0
+    for is_win in (pnl > 0):
+        if is_win:
+            cur += 1
+            max_win_streak = max(max_win_streak, cur)
+        else:
+            cur = 0
+
+    periods = float(period_days) if period_days and period_days > 0 else 0.0
+    tpm = n / (periods / 30.4375) if periods > 0 else 0.0
+
     return {
         "net_pnl_pct": net_pnl,
+        "weighted_expectancy_pct": wmean,
+        "weighted_net_pnl_pct": wmean * n,
+        "weighted_win_rate": wwin,
+        "weighted_profit_factor": wpf,
+        "weighted_sharpe_trades": wsharpe,
+        "trades_per_month": tpm,
+        "max_consecutive_losses": int(max_loss_streak),
+        "max_consecutive_wins": int(max_win_streak),
         "gross_pnl_pct": float(np.sum(gross_pnl)),
         "num_trades": int(n),
         "win_rate": wr,
@@ -217,4 +287,9 @@ def score_metrics(
         return -1e18
     if min_expectancy_pct is not None and metrics.get("expectancy_pct", 0.0) < float(min_expectancy_pct):
         return -1e18
+
+    obj = str(objective).strip().lower()
+    if obj in ("low_losing_streak", "min_losing_streak", "min_consecutive_losses"):
+        # Minimise the longest losing streak -> maximise its negative value.
+        return -float(metrics.get("max_consecutive_losses", 0))
     return objective_value(metrics, objective)
