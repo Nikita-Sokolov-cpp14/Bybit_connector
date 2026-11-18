@@ -3,6 +3,9 @@
 Offline grid search + walk-forward for **Price-Flow Divergence (PFD)** on Bybit
 1-second aggregated data.
 
+Live variant derivation (PFD settings, filters, selection history, volatility
+filters): [`LIVE_VARIANT.md`](LIVE_VARIANT.md).
+
 ## Input
 
 `research_on_data/aggregated_1s/aggregated_1s.csv`
@@ -237,6 +240,38 @@ vol_window=720, vol_ratio>=0.8, TP=2%, SL=0.5%, hold=24h`:
 It is saved in `config_expectancy_best.yaml`. This is an ex-post evaluation
 on 36 days; fold 4 is negative and the sample is small, so out-of-sample
 validation is required.
+
+## Live-parameter audit and vol24/vol1h/volspike search (2026-11-18)
+
+All signal/exit parameters from `trading_strategy/settings.h` are present in the
+grid: `interval_sec`, `window_size`, `sigma`, `confirm_intervals`, `direction`,
+`price_source`, `pz_weight`/`intz_weight`, `vol_window`, `vol_ratio_min/max`,
+`take_profit`, `stop_loss`, `max_hold_sec`. Only position sizing
+(`leverage`, `defaultQty`) and execution details (limit offsets, order
+timeouts) are outside the grid. One live rule is not modelled: a repeated
+same-side signal restarts the 24h timer.
+
+Three realized-volatility gates were added to the optimizer:
+
+```yaml
+vol24_max: 0.0      # block entries when 24h annualized vol > x
+vol1h_max: 0.0      # block entries when 1h annualized vol > x
+volspike_max: 0.0   # block entries when vol1h / vol24 > x
+```
+
+`0` disables a gate. `compute_regime_features` now returns `vol24`, `vol1h`
+and `volspike`; `compute_signals_from_components` applies the thresholds.
+Old configs are unchanged (all gates default to off).
+
+`config_vol_filters.yaml` varies the three gates on top of the fixed live
+signal (256 configs). On the 61-day window the best in-sample combos reach
++14-15% with 24-32 trades and DD 1.7-5.5%, versus +6.13% / DD 4.95% for the
+live config. Out of sample (train to Nov 1, test Nov 2-18) the average effect
+is protective: vol24 cap 45% gives +0.38% versus -2.33% with the gate off;
+vol1h 70% gives +0.09% versus -1.20%; volspike 1.5 gives +0.16% versus -1.01%.
+However, automatic selection on train still did not pick the vol24 cap and
+lost -3.80% on the test window, so the rule must be fixed in advance rather
+than chosen per fold. Details: `PFD_REPORT.txt` 4.22, `LIVE_VARIANT.md` 9.
 
 ## Live TP2/SL0.5 check and 2-month re-optimization (2026-11-18)
 

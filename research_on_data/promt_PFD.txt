@@ -352,3 +352,34 @@ else: signal = 0
 - Файлы: research_risk_filters.py, research_vol_regime_proxy.py,
   output/research/risk_filters/, output/research/vol_regime_proxy/,
   PFD_REPORT.txt 4.21, HYPOTHESES_TODO.txt 21. C++ не менял.
+
+Дополнение: описание live-варианта (2026-11-18):
+- Добавлен отдельный файл LIVE_VARIANT.md: карточка live-настроек,
+  формулы PFD, confirm=1, vol_ratio>=0.8, правила исполнения в C++,
+  история выбора (сетка 10 368 конфигов, 5 фолдов 6/6, ограничения
+  PF>=1.2/DD<=2%/expectancy>=0), проверки на 2 годах и последних 3 месяцах,
+  а также последние vol-фильтры (vol24 cap, volspike, cooldown) с
+  результатами на 63 днях и 13-месячном 1m proxy.
+- C++ не менялся.
+
+Дополнение: аудит live-параметров и vol24/vol1h/volspike (2026-11-18):
+- Проверено: все параметры индикатора/выхода из settings.h есть в сетке
+  (interval, W, sigma, confirm, direction, price_source, pz/intz, vol_window,
+  vol_ratio min/max, TP, SL, hold). Вне сетки только leverage/qty и
+  исполнение (лимитные цены, таймауты). Не моделируется перезапуск
+  таймера 24ч при повторном same-side сигнале.
+- Добавлены параметры vol24_max, vol1h_max, volspike_max (0 = off):
+  compute_regime_features возвращает vol24/vol1h/volspike,
+  compute_signals_from_components блокирует вход выше порога,
+  walk_forward прокидывает параметры.
+- Новый конфиг config_vol_filters.yaml (256 конфигов, база = live).
+- In-sample 61д: лучшее vol24 45% + vol1h 70% + volspike 2.0:
+  TP2/SL2 +14.41% (PF 2.62, DD 5.52%), TP2/SL0.5 +15.18% (PF 2.67, DD 1.73%)
+  против base +6.13% (DD 4.95%, streak 7).
+- OOS test 02-18.11 (среднее по всем 256): vol24 off -2.33%, 45% +0.38%;
+  vol1h off -1.20%, 70% +0.09%; volspike off -1.01%, 1.5 +0.16%.
+- Автоотбор на train выбрал volspike2.5 без vol24 -> test -3.80%.
+  Вывод: фильтры защищают, но правило надо фиксировать заранее.
+- Файлы: config_vol_filters.yaml, output/research/vol_filters/,
+  PFD_REPORT.txt 4.22, HYPOTHESES_TODO.txt 22, LIVE_VARIANT.md 9.
+- C++ не менял.

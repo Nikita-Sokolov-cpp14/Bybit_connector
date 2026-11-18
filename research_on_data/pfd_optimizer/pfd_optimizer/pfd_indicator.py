@@ -259,6 +259,9 @@ def compute_regime_features(
       Positive -> trending/continuation regime, negative -> mean-reverting.
     - vol_ratio: current PFD price volatility divided by its rolling median.
       <1 = quiet regime, >1 = volatile regime.
+    - vol24: realized volatility over the last 24 hours, annualized.
+    - vol1h: realized volatility over the last hour, annualized.
+    - volspike: vol1h / vol24 (>1 = short-term volatility spike).
 
     If ``max_gap_sec`` is set, rolling windows are reset at data gaps, matching
     the segment reset in ``compute_pfd_components``.
@@ -305,6 +308,37 @@ def compute_regime_features(
             vol_ratio[a:b] = ratio
         out["vol_ratio"] = vol_ratio
 
+    # Realized volatility over fixed time windows (annualized).  The number of
+    # interval bars per hour/day is inferred from the data so this also works
+    # for interval_sec != 60.
+    ts_all = df_intervals["ts_interval"].to_numpy(dtype=np.int64)
+    diffs = np.diff(ts_all) / 1000.0
+    diffs = diffs[diffs > 0]
+    step_sec = float(np.median(diffs)) if len(diffs) else 60.0
+    if step_sec <= 0:
+        step_sec = 60.0
+    bars_1h = max(2, int(round(3600.0 / step_sec)))
+    bars_24h = max(2, int(round(86400.0 / step_sec)))
+    ann = np.sqrt(365.0 * 24.0 * 3600.0 / step_sec)
+
+    def _realized_vol(bars: int) -> np.ndarray:
+        out_vol = np.full(n, np.nan, dtype=np.float64)
+        minp = max(2, bars // 4)
+        for a, b in segments:
+            p = pd.Series(prices[a:b], dtype=np.float64)
+            lr = np.log(p).diff()
+            s = lr.rolling(bars, min_periods=minp).std(ddof=1)
+            out_vol[a:b] = (s * ann).to_numpy(dtype=np.float64)
+        return out_vol
+
+    vol1h = _realized_vol(bars_1h)
+    vol24 = _realized_vol(bars_24h)
+    volspike = np.full(n, np.nan, dtype=np.float64)
+    np.divide(vol1h, vol24, out=volspike, where=np.isfinite(vol1h) & np.isfinite(vol24) & (vol24 > 0))
+    out["vol1h"] = vol1h
+    out["vol24"] = vol24
+    out["volspike"] = volspike
+
     return out
 
 
@@ -329,6 +363,12 @@ def compute_signals_from_components(
     vol_ratio_min: float = 0.0,
     vol_ratio_max: float = 1e9,
     vol_ratio: np.ndarray | None = None,
+    vol24_max: float = 0.0,
+    vol1h_max: float = 0.0,
+    volspike_max: float = 0.0,
+    vol24: np.ndarray | None = None,
+    vol1h: np.ndarray | None = None,
+    volspike: np.ndarray | None = None,
 ) -> np.ndarray:
     """
     Turn the PFD score into +1/-1/0 signals.
@@ -340,6 +380,9 @@ def compute_signals_from_components(
     - trend_filter_mode: "aligned" (Buy above EMA / Sell below EMA) or
       "against" (Buy below EMA / Sell above EMA, i.e. counter-trend).
     - direction: "both", "long" or "short".
+    - vol24_max / vol1h_max / volspike_max: block entries when the matching
+      realized-volatility feature is above the threshold (0 = disabled).
+      Non-finite feature values (warmup, gaps) also block the entry.
     """
     # Generalized score: pz_weight * pz - intz_weight * intz.
     # intz_weight = 0 gives pure price momentum (pz), which is also useful.
@@ -426,6 +469,19 @@ def compute_signals_from_components(
         keep = np.isfinite(vr) & (vr >= float(vol_ratio_min)) & (vr <= float(vol_ratio_max))
         signal[~keep] = 0
 
+    for arr, limit, name in (
+        (vol24, vol24_max, "vol24"),
+        (vol1h, vol1h_max, "vol1h"),
+        (volspike, volspike_max, "volspike"),
+    ):
+        if limit and float(limit) > 0:
+            if arr is None:
+                raise ValueError(f"{name} array is required when {name}_max > 0")
+            values = np.asarray(arr, dtype=np.float64)
+            signal = signal.copy()
+            keep = np.isfinite(values) & (values <= float(limit))
+            signal[~keep] = 0
+
     if direction == "long":
         signal = signal.copy()
         signal[signal < 0] = 0
@@ -457,6 +513,9 @@ def compute_pfd_signals(
     vol_window: int = 0,
     vol_ratio_min: float = 0.0,
     vol_ratio_max: float = 1e9,
+    vol24_max: float = 0.0,
+    vol1h_max: float = 0.0,
+    volspike_max: float = 0.0,
     max_gap_sec: float | None = None,
 ) -> pd.DataFrame:
     """Compatibility wrapper: returns ``df_intervals`` with PFD columns + signal."""
@@ -499,5 +558,11 @@ def compute_pfd_signals(
         vol_ratio_min=vol_ratio_min,
         vol_ratio_max=vol_ratio_max,
         vol_ratio=regime.get("vol_ratio"),
+        vol24_max=vol24_max,
+        vol1h_max=vol1h_max,
+        volspike_max=volspike_max,
+        vol24=regime.get("vol24"),
+        vol1h=regime.get("vol1h"),
+        volspike=regime.get("volspike"),
     )
     return out

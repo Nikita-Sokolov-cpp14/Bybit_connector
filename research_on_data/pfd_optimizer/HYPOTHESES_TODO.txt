@@ -1127,3 +1127,60 @@ Walk-forward expanding, 8 фолдов (train 7..56д, test 7д):
   PFD_REPORT.txt, раздел 4.21
 
 ================================================================================
+
+================================================================================
+22. АУДИТ LIVE-ПАРАМЕТРОВ И VOL24/VOL1H/VOLSPIKE В ПОДБОРЕ (2026-11-18)
+================================================================================
+
+22.1. АУДИТ
+-----------
+Все параметры индикатора и выхода из settings.h есть в сетке:
+interval_sec, window_size, sigma, confirm_intervals, direction,
+price_source, pz_weight/intz_weight, vol_window, vol_ratio_min/max,
+take_profit, stop_loss, max_hold_sec.
+Вне сетки: leverage, defaultQty (размер позиции), spaceToLimitPrice,
+priceTickSize, wait* (исполнение), OBI/TFI (в live не используются).
+Не моделируется: перезапуск таймера 24ч при повторном same-side сигнале.
+
+22.2. ДОБАВЛЕНО
+---------------
+- compute_regime_features возвращает vol24, vol1h, volspike
+  (лог-доходности, annualized, сброс на gap).
+- compute_signals_from_components принимает vol24_max, vol1h_max,
+  volspike_max (0 = off); вход блокируется при превышении или NaN.
+- walk_forward: параметры в SIGNAL_PARAM_DEFAULTS/SIGNAL_PARAMS.
+- config_vol_filters.yaml: 256 конфигов, база = live signal,
+  vol24 [0,45,50,55]%, vol1h [0,70,90,110]%, volspike [0,1.5,2,2.5],
+  TP [2,5]%, SL [0.5,2]%, hold 24ч.
+
+22.3. РЕЗУЛЬТАТЫ
+----------------
+In-sample 61д, лучшее:
+  vol24 45% + vol1h 70% + volspike 2.0, TP2/SL2:
+    25 сделок, +14.41%, PF 2.62, DD 5.52%, streak 3.
+  vol24 45% + vol1h 70% + volspike 2.0, TP2/SL0.5:
+    29 сделок, +15.18%, PF 2.67, DD 1.73%, streak 3.
+  base live: 54 сделки, +6.13%, PF 1.25, DD 4.95%, streak 7.
+Маргинально: vol24 off +5.01%, 45% +9.30%, 50% +6.57%, 55% +6.83%;
+vol1h off +6.61%, 70% +7.65%; volspike почти не меняет среднее.
+
+OOS test 2026-11-02..18 (не отбор, а среднее по всем 256 конфигам):
+  vol24: off -2.33%, 45% +0.38%, 50% -0.60%, 55% -0.51%.
+  vol1h: off -1.20%, 70% +0.09%, 90% -0.78%, 110% -1.17%.
+  volspike: off -1.01%, 1.5 +0.16%, 2.0 -1.24%, 2.5 -0.98%.
+Автоматический отбор на train выбрал volspike2.5 без vol24 и дал test -3.80%.
+Т.е. фильтры защищают, но per-fold отбор их не находит -> правило надо
+фиксировать заранее.
+
+22.4. ДАЛЬШЕ
+------------
+- Зафиксировать vol24<=45-50% и vol1h<=70% как постоянные правила,
+  проверить forward/demo 2-4 недели.
+- Добавить в бэктест live-поведение "same-side signal restarts timeout".
+- Пересчитать пороги после накопления 3-6 месяцев 1s данных.
+
+Файлы: config_vol_filters.yaml, pfd_indicator.py, walk_forward.py,
+output/research/vol_filters/, PFD_REPORT.txt 4.22, LIVE_VARIANT.md 9.
+C++ не менялся.
+
+================================================================================

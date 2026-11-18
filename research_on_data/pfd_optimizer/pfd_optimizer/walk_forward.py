@@ -36,6 +36,9 @@ SIGNAL_PARAM_DEFAULTS = {
     "vol_window": 0,
     "vol_ratio_min": 0.0,
     "vol_ratio_max": 1e9,
+    "vol24_max": 0.0,
+    "vol1h_max": 0.0,
+    "volspike_max": 0.0,
 }
 EXIT_PARAMS = ["take_profit", "stop_loss", "max_hold_sec"]
 SIGNAL_PARAMS = ["interval_sec", "window_size", "sigma", "price_source"] + list(
@@ -328,6 +331,12 @@ def optimize(config_path: str, data_path: str, output_dir: str = "output") -> Di
                     vol_ratio_min=float(sk["vol_ratio_min"]),
                     vol_ratio_max=float(sk["vol_ratio_max"]),
                     vol_ratio=regime.get("vol_ratio"),
+                    vol24_max=float(sk["vol24_max"]),
+                    vol1h_max=float(sk["vol1h_max"]),
+                    volspike_max=float(sk["volspike_max"]),
+                    vol24=regime.get("vol24"),
+                    vol1h=regime.get("vol1h"),
+                    volspike=regime.get("volspike"),
                 )
                 fold_parts = _precompute_fold_signals(dint, signal, splits)
 
