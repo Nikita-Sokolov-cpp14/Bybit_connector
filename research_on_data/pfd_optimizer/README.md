@@ -238,6 +238,80 @@ It is saved in `config_expectancy_best.yaml`. This is an ex-post evaluation
 on 36 days; fold 4 is negative and the sample is small, so out-of-sample
 validation is required.
 
+## Live TP2/SL0.5 check and 2-month re-optimization (2026-11-18)
+
+Updated 63-day file: 2026-09-17 ... 2026-11-18 (3.92M rows, one 31.7h gap).
+
+The live variant (W120, sigma3, confirm1, intz1, TP2%/SL0.5%, hold24h) over the
+last two months: 54 trades, win 38.9%, net **+6.134%**, PF 1.25, DD 4.95%,
+max 7 consecutive losses, 27.4 trades/month. But the last two weeks are negative
+(Nov 5-11 -1.718%, Nov 12-18 -2.370%) and Nov 15-17 alone is **-4.06%**.
+
+Cause is a regime shift, not a broken TP/SL:
+- 1h realized vol (annualized): 33.2% (Sep 20-Oct 31) -> 42.0% (Nov 1-11) ->
+  **64.9%** (Nov 12-18);
+- price 81,235 -> 64,038;
+- last 14 days: longs 11 trades -6.52%, shorts 11 trades +2.43%;
+- a 0.5% stop (~$320 at 64k) is below the 1-minute noise, hence repeated stops.
+
+A fresh grid (13,824 configs: W, sigma, confirm, trend, intz, vol filter, TP/SL,
+hold) on the last two months gives attractive in-sample configs:
+
+| Config | Trades | Net | PF | DD | Streak |
+|---|---:|---:|---:|---:|---:|
+| current TP2/SL0.5 | 54 | +6.13% | 1.25 | 4.95% | 7 |
+| A TP2/SL2 | 43 | +9.07% | 1.38 | 6.32% | 3 |
+| B TP2/SL2 confirm1 | 39 | +11.04% | 1.54 | 6.40% | 3 |
+| D W360 TP5/SL2 | 24 | +11.19% | 2.22 | 4.87% | 4 |
+
+However, **none of it is portable**. Training on Sep 17-Nov 1 and testing on
+Nov 2-18 (the problematic period): 0 of the top-20 configs by train expectancy
+and 0 of the top-20 by train net were profitable out of sample (mean -4.9% and
+-6.4%). Only 18.2% of all configs were positive in the test window; the best
+test configs had train net of -6 to -7%. Train/test weighted-expectancy
+correlation is +0.04. An 8-fold expanding walk-forward on the 63-day file
+produced 2/8 profitable folds and ~1 trade per fold.
+
+Conclusion: the November losses are a regime break; re-optimizing on the last
+two months would just fit the November trajectory. Keep the live configuration
+(or reduce size); if a softer risk profile is wanted, B (TP2/SL2) is the only
+balanced candidate, but it also lost the last week (-3.59%) and needs a
+demo/forward test. Next: pause after 3-4 consecutive losses, a volatility
+kill-switch, a trend/direction filter tested out of sample, and new signals.
+
+Files: `research_reopt_2m.py --part split|eval`,
+`output/research/reopt_2m/`, report sections 4.19-4.20.
+
+## Protective filters against the November loss cluster (2026-11-18)
+
+Tested on the 63-day 1s file and on a 13-month BTCUSDT_1m proxy (same
+price-momentum core, no flow, 1-minute resolution). The 2-year 1s file is no
+longer available, so the proxy is indicative only.
+
+| Rule | 63d full | Nov 12-18 | Nov 15-17 | DD | Streak | 13m proxy |
+|---|---:|---:|---:|---:|---:|---|
+| base TP2/SL0.5 | +6.13% | -2.37% | -4.46% | 4.95% | 7 | PF 1.24, DD 4.1% |
+| vol24 cap 45% | **+12.72%** | 0 (no trades) | 0 | 1.73% | 3 | PF 1.61, DD 1.6% |
+| vol24 cap 50% | +11.94% | -1.64% | -1.64% | 1.73% | 3 | PF 1.51, DD 1.6% |
+| vol1h > 1.5x vol24 block | +8.47% | **+1.73%** | -0.36% | 1.80% | 3 | PF 1.40, DD 2.5% |
+| cooldown 3 losses, 6h | +7.77% | -0.73% | -3.24% | 3.31% | 5 | PF 1.31, DD 3.3% |
+| EMA72h trend only | +3.53% | +0.87% | -2.46% | - | - | - |
+| ATR/vol stop 4x1h | +13.80% | +0.26% | -1.67% | 6.24% | 3 | **-5.44%, DD 9.7%** |
+
+What works: a hard volatility kill-switch (`vol24 > 45-50%` annualized) removes
+the November trades entirely and improves the calm period too; the softer
+`vol1h > 1.5 x vol24` spike filter keeps trading and still cuts the loss 3-6x;
+a 6h cooldown after 3 consecutive losses helps without touching the calm period.
+
+What does not: a trend filter as the only rule destroys the calm-period edge
+(+1.8% vs +6.1% over 61 days); ATR/volatility-scaled stops look good on 63 days
+but lose on the 13-month proxy and multiply per-trade risk; the post-gap guard
+has no effect (the gap was Nov 11-12, the losses Nov 15-18).
+
+Caveat: the 45/50% and 1.5x thresholds come from 63 days plus the 1m proxy;
+forward/paper test is required. The 50% cap means sitting out ~27% of the time
+(45% -> ~36%). Details: `PFD_REPORT.txt` 4.21.
+
 ## Weekly adaptation v2 (3-month train, top-5, regime trigger)
 
 `research_weekly_adaptation.py` tests a 90-day train / 7-day test, 52 weeks,

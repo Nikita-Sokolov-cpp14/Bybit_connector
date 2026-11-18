@@ -309,3 +309,46 @@ else: signal = 0
   обучение, а не переключение слабого PFD.
 - Файлы: output/research/weekly_adapt/; отчет PFD_REPORT.txt 4.18.
 - C++ не менял.
+
+Дополнение: проверка live TP2/SL0.5 и повторный подбор (2026-11-18):
+- Новый файл aggregated_1s.csv: 3.92M строк, 2026-09-17..2026-11-18, gap 31.7ч.
+- Live TP2/SL0.5 за 2 месяца: 54 сделки, win 38.9%, net +6.134%, PF 1.247,
+  DD 4.95%, max streak 7; 6/8 недель прибыльные.
+- Последние 2 недели: 11-05..11-11 -1.718%, 11-12..11-18 -2.370%;
+  15-17 ноября -4.06% (16.11: -1.60%, 17.11: -1.64%, 18.11: -0.85%).
+- Причина: vol 33%->65% annualized, цена 81k->64k, long 11 сделок -6.52%,
+  short +2.43% за 14 дней; SL 0.5% меньше 1-мин шума.
+- Сетка 13 824 конфигов на 2 месяцах: D W360 TP5/SL2 +11.19% (PF2.22),
+  B TP2/SL2 +11.04% (PF1.54, streak3), A TP2/SL2 +9.07%, current +6.13%.
+- Честная проверка train(17.09-01.11)/test(02.11-18.11): 0/20 top-train
+  конфигов прибыльны на test; средний test net -4.9% (w_exp) и -6.4% (net);
+  train/test w_exp corr +0.037; только 18.2% всех конфигов плюс на test.
+- Walk-forward expanding 8 фолдов: 2/8 прибыльных, ~1 сделка/фолд.
+- Вывод: это смена режима, а не проблема параметров. Live не менять;
+  B (TP2/SL2) - только demo/forward. Дальше: пауза после 3-4 убытков,
+  vol kill-switch, trend-фильтр OOS, новые сигналы.
+- Файлы: research_reopt_2m.py, output/research/reopt_2m/,
+  PFD_REPORT.txt 4.19-4.20. C++ не менял.
+
+Дополнение: защитные фильтры против убытков 15-18 ноября (2026-11-18):
+- Проверено на 63-дневном 1s файле и 13-месячном BTCUSDT_1m proxy
+  (price-momentum pz, TP2/SL0.5, fee 16bps). 2-летний 1s файл отсутствует.
+- Работает:
+  * vol24 cap 45-50%: 63д full +12.7% vs +6.1%, Nov15-17 без сделок,
+    DD 1.7% vs 5.0%, streak 3 vs 7; 13м proxy PF 1.51-1.61 vs 1.24.
+    Цена: не торгует ~27% времени при 50%, ~36% при 45%.
+  * vol-spike vol1h > 1.5x vol24: Nov12-18 +1.73% vs -2.37%,
+    Nov15-17 -0.36% vs -4.46%, full +8.47%; proxy PF 1.40-2.00.
+  * cooldown 3 убытка -> пауза 6ч: Nov12-18 -0.73% vs -2.37%,
+    calm без изменений, full +7.77%; proxy +4.29% vs +3.47%.
+  * гибрид vol50 + EMA72h: full +12.65%, Nov12-18 +0.87%,
+    но Nov15-17 -2.46% (хуже полного выключения).
+- Не работает:
+  * trend как единственный фильтр: full +1.8% (trend24h) vs +6.1%;
+  * ATR/vol stop 4x1h: 63д +13.8%, но 13м proxy -5.44%, DD 9.65%;
+  * gap guard: 0 эффекта (разрыв 11-12.11, убытки 15-18.11).
+- Рекомендация: forward/demo 2-4 недели с kill-switch vol24>50%,
+  soft-spike 1.5x, cooldown 3x6h. Пороги выбраны на коротком окне.
+- Файлы: research_risk_filters.py, research_vol_regime_proxy.py,
+  output/research/risk_filters/, output/research/vol_regime_proxy/,
+  PFD_REPORT.txt 4.21, HYPOTHESES_TODO.txt 21. C++ не менял.

@@ -1,0 +1,53 @@
+# Experiment: SHORT-horizon flow signal on 2 years (2024-09..2026-11).
+# Same pz/intz sign families as config_flow_sign_2y.yaml, but with
+# short exits: TP 0.5-1%, SL 0.25-1%, hold 1-4h.
+#
+# Fee note: at 16 bps/side (32 bps round-trip) short TP/SL is very fee-sensitive:
+#   TP0.5/SL0.5 needs ~82% win rate, TP1.0/SL0.5 ~55%, TP1.0/SL0.25 ~46%.
+# The asymmetric TP1/SL0.25 combos are the main hope here.
+#
+# Signal families (pz_weight, intz_weight):
+#   (1, 1) base pz-intz | (1,0) pure pz | (1,-1) pz+intz
+#   (0,-1) pure flow   | (0, 1) flow fade | (0,0) degenerate
+
+walk_forward:
+  n_folds: 10
+  max_gap_sec: 3600
+  recency_half_life_days: 180
+  walk_forward_mode: rolling
+  objective: weighted_expectancy
+  train_days: 365
+  test_days: 45
+  min_trades: 20
+  min_win_rate: 0.0
+  min_profit_factor: 1.0
+  max_drawdown_pct: 30.0
+  min_expectancy_pct: 0.0
+  min_total_trades: 50
+
+backtest:
+  fee_bps: 16.0
+  conservative_intrabar: true
+
+params:
+  interval_sec: [60]
+  window_size: [60, 120, 360]
+  sigma: [2.0, 2.5, 3.0, 3.5]
+  price_source: [vwap]
+  signal_mode: [momentum]
+  confirm_intervals: [0, 1]
+  trend_ema_span: [0]
+  trend_filter_mode: [aligned]
+  direction: [both]
+  pz_weight: [0.0, 1.0]
+  intz_weight: [-1.0, 0.0, 1.0]
+  trend_strength_min: [0.0]
+  autocorr_window: [0]
+  autocorr_mode: [follow]
+  autocorr_threshold: [0.0]
+  vol_window: [0, 720]
+  vol_ratio_min: [0.8]
+  vol_ratio_max: [1.0e9]
+  take_profit: [0.005, 0.0075, 0.01]
+  stop_loss: [0.0025, 0.005, 0.01]
+  max_hold_sec: [3600, 7200, 14400]

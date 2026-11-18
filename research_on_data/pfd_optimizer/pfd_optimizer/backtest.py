@@ -87,6 +87,7 @@ def run_backtest(
     take_profit_arr: Optional[np.ndarray] = None,
     stop_loss_arr: Optional[np.ndarray] = None,
     max_gap_sec: Optional[float] = None,
+    entry_delay_sec: int = 0,
 ) -> BacktestResult:
     """
     Event-driven backtest.

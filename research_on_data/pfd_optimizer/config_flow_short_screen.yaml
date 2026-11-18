@@ -1,0 +1,50 @@
+# SCREEN: short-horizon flow signal on the last ~1 year, fast folds.
+# Goal: find whether any pz/intz sign family has a positive edge at TP 0.5-1%,
+# hold 1-4h, BEFORE a full 2-year confirmation of the finalists.
+#
+# Fast settings: recent_days=365, train=60, test=30, confirm fixed to 1 (live),
+# vol filter off (it mattered little in the swing run). 36 signal sets x 27 exits.
+# Fee 16 bps/side (conservative taker both ways); fee sensitivity checked later.
+
+walk_forward:
+  n_folds: 10
+  max_gap_sec: 3600
+  recency_half_life_days: 30
+  recent_days: 365
+  walk_forward_mode: rolling
+  objective: weighted_expectancy
+  train_days: 60
+  test_days: 30
+  min_trades: 10
+  min_win_rate: 0.0
+  min_profit_factor: 1.0
+  max_drawdown_pct: 30.0
+  min_expectancy_pct: 0.0
+  min_total_trades: 50
+
+backtest:
+  fee_bps: 16.0
+  conservative_intrabar: true
+
+params:
+  interval_sec: [60]
+  window_size: [120, 360]
+  sigma: [2.0, 2.5, 3.0]
+  price_source: [vwap]
+  signal_mode: [momentum]
+  confirm_intervals: [1]
+  trend_ema_span: [0]
+  trend_filter_mode: [aligned]
+  direction: [both]
+  pz_weight: [0.0, 1.0]
+  intz_weight: [-1.0, 0.0, 1.0]
+  trend_strength_min: [0.0]
+  autocorr_window: [0]
+  autocorr_mode: [follow]
+  autocorr_threshold: [0.0]
+  vol_window: [0]
+  vol_ratio_min: [0.8]
+  vol_ratio_max: [1.0e9]
+  take_profit: [0.005, 0.0075, 0.01]
+  stop_loss: [0.0025, 0.005, 0.01]
+  max_hold_sec: [3600, 7200, 14400]
