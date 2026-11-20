@@ -347,6 +347,80 @@ Caveat: the 45/50% and 1.5x thresholds come from 63 days plus the 1m proxy;
 forward/paper test is required. The 50% cap means sitting out ~27% of the time
 (45% -> ~36%). Details: `PFD_REPORT.txt` 4.21.
 
+## Full 2-month rerun with volatility filters (2026-11-19)
+
+Full grid on the 63-day file, now including `vol24_max`, `vol1h_max` and
+`volspike_max`: 186,624 configs (including redundant vol-window combinations).
+Top in-sample results vs the live config:
+
+| Config | Trades | Net | PF | DD | Streak | Last14d |
+|---|---:|---:|---:|---:|---:|---:|
+| live TP2/SL0.5 | 54 | +6.13% | 1.25 | 4.95% | 7 | -4.09% |
+| best net (TP2/SL1, vol caps) | 31 | +17.06% | 2.68 | 3.85% | 3 | +1.63% |
+| best live exits (TP2/SL0.5 + caps) | 29 | +15.18% | 2.67 | 1.73% | 3 | +0.86% |
+| best weighted exp (TP2/SL2) | 17 | +10.41% | 3.13 | 3.94% | 4 | +3.36% |
+
+Minimal one-change variant (only an entry gate, exits untouched):
+
+| Config | Trades | Net | PF | DD | Streak | Last14d | Last7d |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| live | 54 | +6.13% | 1.25 | 4.95% | 7 | -4.09% | -2.37% |
+| live + vol24<=45% | 33 | +14.40% | 2.24 | 1.73% | 3 | +0.90% | 0.00% |
+| live + vol24<=50% | 36 | +11.94% | 1.85 | 1.73% | 3 | -0.74% | -1.64% |
+
+All top configs use `vol24 <= 45%`. On the whole grid with live exits, the
+vol24 cap moves the average 61-day result from -7.87% to -1.45% and the share
+of profitable configs from 20% to 47-49%. In the losing days Nov 12-18 and
+Nov 15-17 the filtered configs take **0 trades** (0.00%) while the live config
+loses -2.37% and -4.46%.
+
+Out of sample (train to Nov 1, test Nov 2-18) the average effect of the cap is
+still positive (-1.34% -> +0.44% across the grid; with live exits -2.34% ->
+-0.07%), but the config selected on train made 0 test trades. So the filter is
+a defensive overlay, not extra alpha: it avoids the crash by not trading.
+
+Practical candidate: add only the entry gate `vol24 <= 45%` (optionally
+`vol1h <= 70%`, `volspike <= 2.0`) to the live signal, keeping TP2/SL0.5.
+Forward/demo test is required. Details: `PFD_REPORT.txt` 4.24.
+
+## How much history should parameter selection use? (2-year test, 2026-11-19)
+
+Walk-forward on the 805-day BTCUSDT 1s file, with the **same** 104 six-day
+out-of-sample blocks for every training horizon (so the comparison is fair):
+
+| H (days) | Mean net / 6d | 95% CI | Prof. folds | PF | Selected percentile |
+|---:|---:|---|---:|---:|---:|
+| 30 | -0.510% | [-0.839, -0.197] | 21.2% | 0.55 | 49.3 |
+| 60 | -0.527% | [-0.955, -0.127] | 18.3% | 0.56 | 47.3 |
+| 90 | -0.539% | [-0.874, -0.203] | 18.3% | 0.49 | 46.7 |
+| 120 | -0.471% | [-0.879, -0.068] | 25.0% | 0.63 | 49.1 |
+| 150 | -0.529% | [-0.918, -0.160] | 20.2% | 0.53 | 47.8 |
+| 180 | -0.581% | [-0.973, -0.208] | 20.2% | 0.49 | 47.2 |
+
+The live config on the same blocks: **-2.413%/fold**, PF 0.50. The median
+config: -0.531%/fold. The selected config sits at the ~47-49th percentile
+on test for every horizon: **selection has no skill from 1 to 6 months**.
+At H=90 the same holds for other objectives: net -0.828%/47.6th pct,
+PF -0.485%/47.6th, Sharpe -0.924%/44.2nd, top-5 ensemble -0.533%/47.8th.
+
+The best ex-post fixed config over the whole OOS is pure-pz
+(W120, sigma3, confirm0, intz0, TP5/SL1, hold24, vol>=0.8): +10.74% over
+624 days (+0.103%/fold), 56 trades, PF 1.27, DD 8.3%. The median config loses
+76%. The edge is thin and period-specific: the last 60 days give +19.2% for the
+best fixed config and +12.5% for the live config (57% of all configs positive),
+while 2026 YTD gives +26.5% best but -78.2% live and only 9% positive configs.
+
+Regime matters more than volume. Best fixed parameters differ by 30-day trend
+regime (bear/range/bull), selection is positive in bear at H=120-180 and
+negative in bull at all H. Coarse regime-matched training (H=90) gives
+-0.718%/fold for trend and -0.344%/fold for vol (percentile 47.2 / 50.9),
+still close to random — regime labels are short-lived (median 2-7 days).
+
+Conclusion: there is no optimal calendar window in 1-6 months; the 2-month
+result is a favourable regime, not a good training length. Use a fixed baseline
+and regime conditioning (persistent labels, 20-30 same-regime trades,
+change-point reset, top-k ensemble). Details: `PFD_REPORT.txt` 4.23.
+
 ## Weekly adaptation v2 (3-month train, top-5, regime trigger)
 
 `research_weekly_adaptation.py` tests a 90-day train / 7-day test, 52 weeks,

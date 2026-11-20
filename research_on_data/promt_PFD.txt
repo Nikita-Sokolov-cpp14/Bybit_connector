@@ -383,3 +383,53 @@ else: signal = 0
 - Файлы: config_vol_filters.yaml, output/research/vol_filters/,
   PFD_REPORT.txt 4.22, HYPOTHESES_TODO.txt 22, LIVE_VARIANT.md 9.
 - C++ не менял.
+
+Дополнение: сколько истории нужно для подбора (2026-11-19):
+- 2-летний файл: 55.26M строк, 805 дней, без разрывов >1ч.
+- Схема: OOS одинаковый для всех H (104 блока по 6 дней,
+  2025-02-28..2026-11-13), H=30/60/90/120/150/180 дней, сетка 3456 конфигов.
+- Результат: mean net -0.510/-0.527/-0.539/-0.471/-0.529/-0.581%/фолд,
+  все CIs <0; перцентиль выбранного конфига 47-49% -> skill нет ни на одном H.
+- Проверка objective на H=90: exp -0.592/pct45.5, net -0.828/47.6,
+  pf -0.485/47.6, sharpe -0.924/44.2, top5 -0.533/47.8 — тоже нет skill.
+- Live на тех же блоках -2.413%/фолд, медианный конфиг -0.531%/фолд.
+- Лучший ex-post fixed: pure-pz W120 s3 c0 intz0 TP5/SL1 hold24 vol>=0.8:
+  +10.74% за 624 дня, 56 сделок, PF 1.27, DD 8.3% (~+1.7%/год).
+- Последние 60д: best +19.23%, live +12.50%, 57% конфигов прибыльны;
+  2026 YTD: best +26.5%, live -78.2%, 9% прибыльных.
+- Режимы: best fixed различается (bear s2/intz1/hold12; bull s3/intz0/hold12;
+  range s3/confirm0/intz0.5/hold24); выбор плюс в bear при H120/150,
+  минус в bull везде. Coarse same-regime H90: trend -0.718/pct47.2,
+  vol -0.344/pct50.9.
+- Вывод: в 1-6 месяцах нет оптимального окна; "2 месяца" - удачный режим.
+  Дальше: fixed baseline + regime-conditioned обучение (устойчивые метки,
+  20-30 сделок в режиме, change-point, top-k), forward test.
+- Файлы: research_horizon_2y.py, analyze_horizon.py, research_regime_coarse.py,
+  prepare_2y_cache.py, output/research/horizon_2y/, PFD_REPORT.txt 4.23,
+  HYPOTHESES_TODO.txt 23. C++ не менял.
+
+Дополнение: полный прогон с vol-фильтрами на 2-месячном файле (2026-11-19):
+- Сетка 186 624 конфига: W, sigma, confirm, trend, intz, vol band,
+  vol24_max [0,45,50]%, vol1h_max [0,70,90]%, volspike_max [0,1.5,2.0],
+  TP [2,5]%, SL [0.5,1,2]%, hold [12,24]ч.
+- In-sample 61д:
+  live TP2/SL0.5: +6.134%, PF1.247, DD4.95%, streak7, last14 -4.088%.
+  best_net (TP2/SL1, vol caps): +17.055%, PF2.679, DD3.85%, streak3.
+  best_live_exit_net (TP2/SL0.5 + caps): +15.182%, PF2.666, DD1.73%,
+    streak3, 29 сделок, last14 +0.860%, last7 0.
+  best_wexp (TP2/SL2): +10.410%, PF3.127.
+- Минимальное изменение live (только vol24, выходы не меняем):
+  live: 54 сделки +6.134%, PF1.247, DD4.95, streak7, last14 -4.088%;
+  live+vol24<=45: 33 сделки +14.402%, PF2.24, DD1.73, streak3, last14 +0.900%;
+  live+vol24<=50: 36 сделок +11.942%, PF1.85, last14 -0.740%.
+- Все топ-конфиги: vol24<=45%. Маргинально по сетке с live exits:
+  vol24 off -7.869% -> 45% -1.449%; доля плюс 20% -> 47%.
+- Nov12-18 и Nov15-17: live -2.370/-4.460%; топ-конфиги 0 сделок, 0%.
+- Train/test (02-18.11): выбранный на train конфиг -> 0 сделок, 0%;
+  средний эффект vol24: off -1.338% -> 45% +0.442%.
+  Это защита, не альфа: торговля в high-vol почти исчезает.
+- Кандидат: добавить в live только vol24<=45% (+vol1h<=70%, volspike<=2.0),
+  не меняя TP2/SL0.5. Нужен forward/demo.
+- Файлы: config_vol_filters_full.yaml, evaluate_vol_candidates.py,
+  output/research/reopt_2m_vol/, PFD_REPORT.txt 4.24,
+  HYPOTHESES_TODO.txt 24. C++ не менял.

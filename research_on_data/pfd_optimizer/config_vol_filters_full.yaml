@@ -1,0 +1,49 @@
+# Full search on the 2-month file with the volatility filters included.
+# Signal axes: W, sigma, confirm, trend, intz, vol_ratio band.
+# Plus three realized-vol gates: vol24_max, vol1h_max, volspike_max.
+# 5,832 signals x 12 exits = 69,984 configurations.
+walk_forward:
+  n_folds: 1
+  recent_days: 61
+  max_gap_sec: 3600
+  recency_half_life_days: 14
+  walk_forward_mode: rolling
+  objective: weighted_expectancy
+  train_days: 2
+  test_days: 61
+  min_trades: 0
+  min_win_rate: 0.0
+  min_profit_factor: 0.0
+  max_drawdown_pct: null
+  min_expectancy_pct: null
+  min_total_trades: 0
+
+backtest:
+  fee_bps: 16.0
+  conservative_intrabar: true
+
+params:
+  interval_sec: [60]
+  window_size: [120, 360]
+  sigma: [2.5, 3.0, 3.5]
+  price_source: [vwap]
+  signal_mode: [momentum]
+  confirm_intervals: [0, 1]
+  trend_ema_span: [0, 720]
+  trend_filter_mode: [aligned]
+  direction: [both]
+  pz_weight: [1.0]
+  intz_weight: [0.0, 0.5, 1.0]
+  trend_strength_min: [0.0]
+  autocorr_window: [0]
+  autocorr_mode: [follow]
+  autocorr_threshold: [0.0]
+  vol_window: [0, 720]
+  vol_ratio_min: [0.0, 0.8]
+  vol_ratio_max: [1.0e9, 1.2]
+  vol24_max: [0.0, 0.45, 0.50]
+  vol1h_max: [0.0, 0.70, 0.90]
+  volspike_max: [0.0, 1.5, 2.0]
+  take_profit: [0.02, 0.05]
+  stop_loss: [0.005, 0.01, 0.02]
+  max_hold_sec: [43200, 86400]
