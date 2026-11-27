@@ -40,9 +40,10 @@ struct Trade {
     uint64_t tradeNumber;
     uint64_t currentTradeNumber;
 
-    //! Уникальный reqId для WS-запросов cancel/replace. Не должен совпадать
-    //! с reqId предыдущих запросов, иначе Bybit вернёт 20006.
-    uint64_t nextWsRequestId = 1'000'000'000'000ULL;
+    //! Уникальный reqId для WS-запросов cancel/replace. Инициализируется
+    //! UTC-микросекундами в конструкторе, чтобы не повторяться после
+    //! перезапуска (Bybit возвращает 20006 на повторный reqId).
+    uint64_t nextWsRequestId;
 
     double takeProfitPrice;
     double stopLossPrice;

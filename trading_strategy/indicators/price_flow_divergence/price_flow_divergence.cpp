@@ -49,7 +49,16 @@ hasRolledInterval_(false),
 priceSeries_(settings::pfdWindowSize + 1),
 flowSeries_(settings::pfdWindowSize + 1),
 sigPxSeries_(settings::pfdVolWindowSize),
-rawSignalSeries_(settings::pfdConfirmIntervals),
+logRetSeries_(settings::pfdVol24WindowSize),
+retSum_(0.0),
+retSumSq_(0.0),
+lastPrice_(0.0),
+vol24_(0.0),
+vol24Ok_(false),
+lastVolIntervalStart_(0),
+ema_(0.0),
+emaInitialized_(false),
+rawSignalSeries_(settings::pfdConfirmIntervals > 0 ? settings::pfdConfirmIntervals : 1),
 priceVwap_(0.0),
 tr_(0.0),
 sigPx_(0.0),
@@ -72,6 +81,7 @@ loger_("../log_files/price_flow_divergence.csv") {
     loger_.recordValue("sig_px");
     loger_.recordValue("std_flow");
     loger_.recordValue("vol_ratio");
+    loger_.recordValue("vol24");
     loger_.recordValue("signal");
     loger_.endStr();
 }
@@ -181,6 +191,8 @@ void PriceFlowDivergence::rollInterval() {
 
     priceSeries_.push_back(priceVwap_);
     flowSeries_.push_back(flow);
+    updateRealizedVolatility();
+    updateTrendEma();
 
     tr_ = 0.0;
     sigPx_ = 0.0;
@@ -220,15 +232,19 @@ void PriceFlowDivergence::rollInterval() {
 
     updateVolatilityRegime();
 
-    if (!std::isfinite(sigPx_) || !std::isfinite(stdFlow_) || sigPx_ < 1e-9 || stdFlow_ < 1e-9) {
+    const bool pzOk = std::isfinite(sigPx_) && sigPx_ >= 1e-9;
+    //! Как в research: stdFlow нужен только если intz реально входит в comb.
+    const bool intzOk = settings::pfdIntzWeight == 0.0 ||
+            (std::isfinite(stdFlow_) && stdFlow_ >= 1e-9);
+    if (!pzOk || !intzOk) {
         checkSignal();
         logData();
         return;
     }
 
     pz_ = tr_ / sigPx_;
-    intz_ = meanFlow * sqrtW / stdFlow_;
-    comb_ = pz_ - intz_;
+    intz_ = settings::pfdIntzWeight == 0.0 ? 0.0 : meanFlow * sqrtW / stdFlow_;
+    comb_ = settings::pfdPzWeight * pz_ - settings::pfdIntzWeight * intz_;
 
     checkSignal();
     logData();
@@ -291,6 +307,108 @@ void PriceFlowDivergence::updateVolatilityRegime() {
             volRatio_ <= settings::pfdVolRatioMax;
 }
 
+void PriceFlowDivergence::updateRealizedVolatility() {
+    //! Как research: при разрыве > 1 часа окно vol24 начинается заново,
+    //! чтобы не смешивать доходности до и после gap.
+    constexpr uint64_t maxGapMs = 3600ULL * 1000ULL;
+    if (lastVolIntervalStart_ != 0 &&
+            currentIntervalStart_ > lastVolIntervalStart_ + maxGapMs) {
+        logRetSeries_.clear();
+        retSum_ = 0.0;
+        retSumSq_ = 0.0;
+        lastPrice_ = 0.0;
+    }
+    lastVolIntervalStart_ = currentIntervalStart_;
+
+    //! Лог-доходность текущего интервала; первый интервал и нулевые цены
+    //! пропускаются, как NaN в pandas.
+    if (priceVwap_ > 0.0 && lastPrice_ > 0.0) {
+        const double logRet = std::log(priceVwap_ / lastPrice_);
+        if (std::isfinite(logRet)) {
+            if (logRetSeries_.full()) {
+                const double old = logRetSeries_.front();
+                retSum_ -= old;
+                retSumSq_ -= old * old;
+            }
+            logRetSeries_.push_back(logRet);
+            retSum_ += logRet;
+            retSumSq_ += logRet * logRet;
+        }
+    }
+    if (priceVwap_ > 0.0) {
+        lastPrice_ = priceVwap_;
+    }
+
+    const size_t n = logRetSeries_.size();
+    vol24_ = 0.0;
+    vol24Ok_ = false;
+    if (n < settings::pfdVol24MinPeriods || n < 2) {
+        return;
+    }
+
+    //! sample std (ddof=1), затем annualized: sqrt(365*24*60).
+    const double mean = retSum_ / static_cast<double>(n);
+    double variance = (retSumSq_ - retSum_ * retSum_ / static_cast<double>(n)) /
+            static_cast<double>(n - 1);
+    if (variance < 0.0) {
+        variance = 0.0;
+    }
+    vol24_ = std::sqrt(variance) * std::sqrt(365.0 * 24.0 * 60.0);
+    vol24Ok_ = std::isfinite(vol24_);
+}
+
+void PriceFlowDivergence::updateTrendEma() {
+    if (settings::pfdTrendEmaSpan < 2) {
+        ema_ = 0.0;
+        emaInitialized_ = false;
+        return;
+    }
+    if (!(priceVwap_ > 0.0)) {
+        return;
+    }
+    //! pandas ewm(span, adjust=False): alpha = 2/(span+1), первое значение = init.
+    const double alpha = 2.0 / (static_cast<double>(settings::pfdTrendEmaSpan) + 1.0);
+    if (!emaInitialized_) {
+        ema_ = priceVwap_;
+        emaInitialized_ = true;
+    } else {
+        ema_ = alpha * priceVwap_ + (1.0 - alpha) * ema_;
+    }
+}
+
+bool PriceFlowDivergence::trendAllows(Side side) const {
+    if (settings::pfdTrendEmaSpan < 2 || !emaInitialized_ || side == Side_Unknown) {
+        return true;
+    }
+    const double m = settings::pfdTrendStrengthMin;
+    if (settings::pfdTrendMode == settings::PfdTrendMode::Aligned) {
+        if (side == Side_Buy) {
+            return priceVwap_ >= ema_ * (1.0 + m);
+        }
+        return priceVwap_ <= ema_ * (1.0 - m);
+    }
+    //! Against: Buy ниже EMA, Sell выше EMA.
+    if (side == Side_Buy) {
+        return priceVwap_ <= ema_ * (1.0 - m);
+    }
+    return priceVwap_ >= ema_ * (1.0 + m);
+}
+
+bool PriceFlowDivergence::directionAllows(Side side) const {
+    if (side == Side_Unknown) {
+        return true;
+    }
+    switch (settings::pfdDirection) {
+        case settings::PfdDirection::Both:
+            return true;
+        case settings::PfdDirection::Long:
+            return side == Side_Buy;
+        case settings::PfdDirection::Short:
+            return side == Side_Sell;
+    }
+    return true;
+}
+
 void PriceFlowDivergence::checkSignal() {
     Side rawSignal = Side_Unknown;
     if (std::isfinite(comb_)) {
@@ -317,7 +435,23 @@ void PriceFlowDivergence::checkSignal() {
         rawSignalSeries_.push_back(rawSignal);
     }
 
+    if (!trendAllows(confirmedSignal)) {
+        confirmedSignal = Side_Unknown;
+    }
+
     if (!volOk_) {
+        confirmedSignal = Side_Unknown;
+    }
+
+    //! Фильтр: запрет входов при vol24 > pfdVol24Max.
+    //! До warmup (360 доходностей = 6ч) vol24Ok_ = false -> входы запрещены.
+    if (settings::pfdVol24Max > 0.0) {
+        if (!vol24Ok_ || !std::isfinite(vol24_) || vol24_ > settings::pfdVol24Max) {
+            confirmedSignal = Side_Unknown;
+        }
+    }
+
+    if (!directionAllows(confirmedSignal)) {
         confirmedSignal = Side_Unknown;
     }
 
@@ -355,6 +489,7 @@ void PriceFlowDivergence::logData() {
     loger_.recordValue(sigPx_);
     loger_.recordValue(stdFlow_);
     loger_.recordValue(volRatio_);
+    loger_.recordValue(vol24_);
     loger_.recordValue(static_cast<int>(signal_.load()));
     loger_.endStr();
 }

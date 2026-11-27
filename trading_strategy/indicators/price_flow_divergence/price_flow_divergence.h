@@ -36,6 +36,10 @@
  *    Торгуем только если текущий sigPx находится в заданном диапазоне
  *    относительно rolling-медианы sigPx за pfdVolWindowSize интервалов.
  *    Пока окно не заполнено, сигналы подавляются (warmup).
+ *  - pfdVol24Max: входной фильтр реализованной волатильности за 24ч.
+ *    vol24 = std(log-returns 60s интервалов за 1440 интервалов, ddof=1)
+ *    * sqrt(365*24*60). При vol24 > порога новые входы запрещены.
+ *    До заполнения 360 доходностей (6ч) сигналы подавляются.
  */
 class PriceFlowDivergence {
 public:
@@ -84,6 +88,19 @@ private:
     boost::circular_buffer<double> flowSeries_;
     //! История sigPx для режимного фильтра волатильности, включая warmup-нули.
     boost::circular_buffer<double> sigPxSeries_;
+    //! Лог-доходности 60s интервалов для vol24 (окно 1440 = 24ч).
+    boost::circular_buffer<double> logRetSeries_;
+    //! Скользящие суммы для быстрого расчёта std по logRetSeries_.
+    double retSum_;
+    double retSumSq_;
+    double lastPrice_;
+    double vol24_;
+    bool vol24Ok_;
+    //! Начало последнего интервала, учтённого в vol24 (для сброса на gap).
+    uint64_t lastVolIntervalStart_;
+    //! EMA цены интервалов для trend-фильтра.
+    double ema_;
+    bool emaInitialized_;
     //! История сырых сигналов для подтверждения (N предыдущих интервалов).
     boost::circular_buffer<Side> rawSignalSeries_;
 
@@ -112,6 +129,10 @@ private:
             double &stdv);
 
     void updateVolatilityRegime();
+    void updateRealizedVolatility();
+    void updateTrendEma();
+    bool trendAllows(Side side) const;
+    bool directionAllows(Side side) const;
     void checkSignal();
 
     Side getTradeSide(const PublicTrade::Data &trade) const;

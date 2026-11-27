@@ -3,8 +3,31 @@
 Offline grid search + walk-forward for **Price-Flow Divergence (PFD)** on Bybit
 1-second aggregated data.
 
-Live variant derivation (PFD settings, filters, selection history, volatility
-filters): [`LIVE_VARIANT.md`](LIVE_VARIANT.md).
+Current live (since 2026-11-25): **C1** — W180, sigma2.0, `comb = -intz`
+(pz_weight 0, intz_weight 1), short-only, EMA180 against, vol_ratio 180/0.7,
+TP1.5%/SL0.75%/hold36h; vol24/vol1h/volspike are off. It is implemented in C++
+(`settings.h`, `PriceFlowDivergence`). Live variant derivation:
+[`LIVE_VARIANT.md`](LIVE_VARIANT.md).
+
+C1 validation on its source file `data_loader/BTCUSDT_short_new`: 4 folds
+train20/test8 give **+17.74%**, 40 trades, 4/4 profitable (median 4.85%/fold,
+PF 2.50, DD 1.61%); full 52-day fixed window +12.14%, PF 1.51, DD 5.76%.
+On a different 63-day feed the same C1 gives +1.80% on 4 folds and -6.46% on
+the full window; over two years mean -15.33%/45d.
+
+Short-only vs both/long with the same parameters:
+
+| Dataset | short | both | long |
+|---|---:|---:|---:|
+| source file, full 52d | **+12.14%** | -27.40% | -43.22% |
+| 2 years, mean net / 45d | **-15.33%** | -22.90% | -19.28% |
+
+Short-only is clearly better, but still loses over two years. In C++ the
+master flag `settings::shortOnly = true` blocks Buy in
+`TradeManager::makeTrade` and `ImbalanceAndLarge`.
+
+Model/specification without tuned values (formulas, signal rules, filters and
+the full parameter catalog): [`PFD_MODEL.md`](PFD_MODEL.md).
 
 ## Input
 
@@ -245,11 +268,12 @@ validation is required.
 
 All signal/exit parameters from `trading_strategy/settings.h` are present in the
 grid: `interval_sec`, `window_size`, `sigma`, `confirm_intervals`, `direction`,
-`price_source`, `pz_weight`/`intz_weight`, `vol_window`, `vol_ratio_min/max`,
-`take_profit`, `stop_loss`, `max_hold_sec`. Only position sizing
+`price_source`, `pz_weight`/`intz_weight`, `trend_ema_span`,
+`trend_filter_mode`, `trend_strength_min`, `vol_window`, `vol_ratio_min/max`,
+`vol24_max`, `take_profit`, `stop_loss`, `max_hold_sec`. Only position sizing
 (`leverage`, `defaultQty`) and execution details (limit offsets, order
 timeouts) are outside the grid. One live rule is not modelled: a repeated
-same-side signal restarts the 24h timer.
+same-side signal restarts the hold timer (36h in C1).
 
 Three realized-volatility gates were added to the optimizer:
 
@@ -273,7 +297,11 @@ However, automatic selection on train still did not pick the vol24 cap and
 lost -3.80% on the test window, so the rule must be fixed in advance rather
 than chosen per fold. Details: `PFD_REPORT.txt` 4.22, `LIVE_VARIANT.md` 9.
 
-## Live TP2/SL0.5 check and 2-month re-optimization (2026-11-18)
+## Live check and 2-month re-optimization (2026-11-18; live updated 2026-11-20)
+
+As of 2026-11-25 the live config is C1 (see `LIVE_VARIANT.md` and
+`PFD_REPORT.txt` 4.26). The numbers below are historical, for the pre-C1
+variants.
 
 Updated 63-day file: 2026-09-17 ... 2026-11-18 (3.92M rows, one 31.7h gap).
 
@@ -349,13 +377,16 @@ forward/paper test is required. The 50% cap means sitting out ~27% of the time
 
 ## Full 2-month rerun with volatility filters (2026-11-19)
 
+> Historical: vol24 was live on 2026-11-20..11-25. It was replaced by C1 on
+> 2026-11-25; C1 has all three vol gates off.
+
 Full grid on the 63-day file, now including `vol24_max`, `vol1h_max` and
 `volspike_max`: 186,624 configs (including redundant vol-window combinations).
 Top in-sample results vs the live config:
 
 | Config | Trades | Net | PF | DD | Streak | Last14d |
 |---|---:|---:|---:|---:|---:|---:|
-| live TP2/SL0.5 | 54 | +6.13% | 1.25 | 4.95% | 7 | -4.09% |
+| live before vol24 | 54 | +6.13% | 1.25 | 4.95% | 7 | -4.09% |
 | best net (TP2/SL1, vol caps) | 31 | +17.06% | 2.68 | 3.85% | 3 | +1.63% |
 | best live exits (TP2/SL0.5 + caps) | 29 | +15.18% | 2.67 | 1.73% | 3 | +0.86% |
 | best weighted exp (TP2/SL2) | 17 | +10.41% | 3.13 | 3.94% | 4 | +3.36% |
@@ -379,9 +410,9 @@ still positive (-1.34% -> +0.44% across the grid; with live exits -2.34% ->
 -0.07%), but the config selected on train made 0 test trades. So the filter is
 a defensive overlay, not extra alpha: it avoids the crash by not trading.
 
-Practical candidate: add only the entry gate `vol24 <= 45%` (optionally
-`vol1h <= 70%`, `volspike <= 2.0`) to the live signal, keeping TP2/SL0.5.
-Forward/demo test is required. Details: `PFD_REPORT.txt` 4.24.
+**This was the live variant on 2026-11-20..11-25.** It was replaced by C1
+on 2026-11-25; C1 uses a different signal and has all vol gates off.
+Details of the volatility study: `PFD_REPORT.txt` 4.21-4.25.
 
 ## How much history should parameter selection use? (2-year test, 2026-11-19)
 

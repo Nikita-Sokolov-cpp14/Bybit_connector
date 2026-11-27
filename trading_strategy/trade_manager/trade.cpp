@@ -6,10 +6,31 @@
 
 #include "settings.h"
 
+namespace {
+
+//! UTC-время в микросекундах. Используется как база для уникальных ID,
+//! чтобы после перезапуска не повторять orderLinkId/reqId.
+uint64_t nowMicroseconds() {
+    return static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::system_clock::now().time_since_epoch())
+                    .count());
+}
+
+//! Уникальная база для tradeNumber в рамках процесса и между перезапусками.
+//! Атомарный счётчик защищает от двух Trade, созданных в одну микросекунду.
+uint64_t nextTradeNumberSeed() {
+    static std::atomic<uint64_t> counter {nowMicroseconds()};
+    return counter.fetch_add(1, std::memory_order_relaxed);
+}
+
+} // namespace
+
 Trade::Trade() :
 orderSender(),
-tradeNumber(25010),
+tradeNumber(nextTradeNumberSeed()),
 currentTradeNumber(0),
+nextWsRequestId(nowMicroseconds()),
 takeProfitPrice(0.0),
 stopLossPrice(0.0),
 orderIsPlaced(false),

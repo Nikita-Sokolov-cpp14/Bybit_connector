@@ -428,8 +428,61 @@ else: signal = 0
 - Train/test (02-18.11): выбранный на train конфиг -> 0 сделок, 0%;
   средний эффект vol24: off -1.338% -> 45% +0.442%.
   Это защита, не альфа: торговля в high-vol почти исчезает.
-- Кандидат: добавить в live только vol24<=45% (+vol1h<=70%, volspike<=2.0),
-  не меняя TP2/SL0.5. Нужен forward/demo.
+- РЕШЕНИЕ 2026-11-20: vol24<=45% принят в live и добавлен в C++;
+  vol1h/volspike не включены. См. дополнение про live обновление.
 - Файлы: config_vol_filters_full.yaml, evaluate_vol_candidates.py,
   output/research/reopt_2m_vol/, PFD_REPORT.txt 4.24,
   HYPOTHESES_TODO.txt 24. C++ не менял.
+
+Дополнение: live обновлен 2026-11-20 - принят vol24<=45% и добавлен в C++:
+- Текущий live: W120 sigma3 confirm1 intz1 vol_ratio>=0.8,
+  TP2/SL0.5/hold24 + входной vol24<=45%. Сигнал/выходы не менялись.
+- 63 дня: 33 сделки, win 54.5%, +14.402%, PF2.244, DD1.733%, streak3;
+  last14 +0.900%, last7 0, Nov15-17 0 (старый live: +6.134%, DD4.95%,
+  streak7, last14 -4.088%).
+- 2 года: old -16.84%/45д -> new -9.79%/45д, PF0.513->0.558,
+  DD320->201; стратегия все еще убыточна.
+- C++: settings.h pfdVol24WindowSize=1440, pfdVol24MinPeriods=360,
+  pfdVol24Max=0.45; в price_flow_divergence добавлен rolling vol24
+  (log-доходности VWAP, sample std, annualized), блокировка входов
+  при vol24>45% и warmup<360; vol24 в CSV-логе. Сборка успешна.
+- config_expectancy_best.yaml обновлен (vol24_max 0.45).
+- Документация: LIVE_VARIANT.md, PFD_REPORT.txt 4.24-4.25,
+  HYPOTHESES_TODO.txt 25, README.md.
+
+Дополнение: добавлен PFD_MODEL.md (2026-11-20):
+- отдельный файл с моделью PFD: входные данные, агрегация 1s->I,
+  формулы tr/sigPx/pz/intz/comb, правила сигнала, confirm, direction,
+  trend/autocorr/vol_ratio/vol24/vol1h/volspike, модель сделки.
+- каталог всех параметров с доменами и признаком "варьируется";
+  оптимальные/рекомендованные значения намеренно не указаны.
+- ссылки добавлены в README.md, LIVE_VARIANT.md, PFD_REPORT.txt.
+
+Дополнение: live заменен на C1 (2026-11-25):
+- C1_params.yaml: W180, sigma2.0, comb=-intz (pz_weight=0, intz_weight=1),
+  direction=short, confirm=0, trend EMA180 against,
+  vol_window180/min0.7, vol24/vol1h/volspike off,
+  TP1.5%, SL0.75%, hold36ч.
+- Источник: data/BTCUSDT_short_new, 2026-10-04..11-24, train20/test8,
+  4 фолда: 40 сделок, median 4.85%/фолд, total 17.7%, PF2.50, DD1.61%.
+  Оговорка автора: выбор по test-метрикам, честный WF 3-6%.
+- Исходный файл data_loader/BTCUSDT_short_new: 4 фолда 20/8
+  +4.54/+2.01/+5.16/+6.03%, total +17.744%, 40 сделок, 4/4,
+  median 4.85%, PF2.496, DD1.605%; полное 52д +12.137%, PF1.51,
+  last14 +9.88%, last7 +4.83% (точное совпадение с C1_params).
+- Short-only эффект (те же параметры):
+  source full 52д: short +12.14%, both -27.40%, long -43.22%;
+  2 года mean/45д: short -15.33%, both -22.90%, long -19.28%.
+- Другой 63-дневный файл: 4 фолда +1.80% (34 сделки, 2/4);
+  полное 61д -6.46%, PF0.82, DD11.55%; Oct4-Nov18 +2.84%
+  (на исходном фиде +7.31%) -> чувствительность к фиду.
+- C++: добавлен settings::shortOnly=true; TradeManager::makeTrade
+  отклоняет Side_Buy, ImbalanceAndLarge не открывает long.
+  2 года mean -15.33%/45д, PF0.609, 1/10 прибыльных -> C1 режимная.
+- C++ обновлен: веса pz/intz, direction, trend EMA, confirm=0 guard,
+  stdFlow только при intzWeight!=0; сборка успешна.
+- Аудит: direction/weights/trend отсутствовали - добавлены;
+  confirm=0 capacity и stdFlow guard исправлены.
+  autocorr/reversal/close/vol1h/volspike не реализованы (C1 не использует).
+- Документация: LIVE_VARIANT.md, PFD_REPORT.txt 4.26, 5.2,
+  HYPOTHESES_TODO.txt 26, README.md.

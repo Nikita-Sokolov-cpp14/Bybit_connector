@@ -1,45 +1,80 @@
-# Best config from the expectancy + risk-constrained search (6-24h).
-# Objective: expectancy; constraints: PF >= 1.2, maxDD <= 2%, >= 20 test trades.
-walk_forward:
-  n_folds: 5
-  recency_half_life_days: 180   # newer trades get exponentially more weight
-  max_gap_sec: 3600   # reset indicator/warmup and close trades at data gaps > 1h
-  walk_forward_mode: rolling
-  objective: expectancy
-  train_days: 6
-  test_days: 6
-  # Fixed-config evaluation: constraints are disabled so that all folds are
-  # reported. The search-time constraints are in config_expectancy.yaml.
-  min_trades: 0
-  min_win_rate: 0.0
-  min_profit_factor: 0.0
-  max_drawdown_pct: null
-  min_expectancy_pct: null
-  min_total_trades: 0
-
-backtest:
-  fee_bps: 16.0
-  conservative_intrabar: true
+# Current live copy of C1_params.yaml (adopted 2026-11-25).
+# PFD — C1 SHORT-ONLY (filtered variant)
+#
+# This is the canonical C1 configuration: EMA180 + vol_ratio >= 0.7 + short-only.
+#
+# Entry filters:
+#   direction=short
+#       all long signals are removed; the strategy only opens short trades.
+#   trend_ema_span=180, trend_filter_mode=against
+#       for a short: enter only when price > EMA(180).
+#       (counter-trend entry: short bounces inside the down move)
+#   vol_window=180, vol_ratio_min=0.7
+#       enter only when sigPx / rolling_median(sigPx) >= 0.7.
+#
+# Signal core:
+#   interval=60s, W=180, sigma=2.0, pure order-flow momentum
+#   (pz_weight=0, intz_weight=1, signal_mode=momentum).
+#
+# Exit:
+#   TP=1.5%, SL=0.75%, max_hold=36h, fee=16 bps per side.
+#
+# Verified on data/BTCUSDT_short_new/aggregate_1s.csv:
+#   period        : 2026-10-24 .. 2026-11-24 (32 test days, 4 rolling folds)
+#   trades        : 40, all short (0 long)
+#   net PnL       : +17.74% (sum of fold means, not compounded)
+#   expectancy    : +0.444% per trade
+#   win rate      : 65.0%
+#   profit factor : 2.43
+#   max drawdown  : 2.43% combined / 1.61% median per fold
+#   time in pos   : 40.0% combined / 35.9% median per fold
+#
+# Caveat: selected using test-window metrics. Honest walk-forward with
+# train-only re-selection gives roughly 3-6% over the same period.
+# Treat 17.7% as an upper bound until validated on a separate holdout.
 
 params:
   interval_sec: [60]
-  window_size: [120]
-  sigma: [3.0]
+  window_size: [180]
+  sigma: [2.0]
   price_source: [vwap]
   signal_mode: [momentum]
-  confirm_intervals: [1]
-  trend_ema_span: [0]
-  trend_filter_mode: [aligned]
-  direction: [both]
-  pz_weight: [1.0]
+  direction: [short]
+  pz_weight: [0.0]
   intz_weight: [1.0]
+  confirm_intervals: [0]
+
+  trend_ema_span: [180]
+  trend_filter_mode: [against]
   trend_strength_min: [0.0]
+
   autocorr_window: [0]
   autocorr_mode: [follow]
   autocorr_threshold: [0.0]
-  vol_window: [720]
-  vol_ratio_min: [0.8]
-  vol_ratio_max: [1000000000.0]
-  take_profit: [0.02]
-  stop_loss: [0.005]
-  max_hold_sec: [86400]
+
+  vol_window: [180]
+  vol_ratio_min: [0.7]
+  vol_ratio_max: [1.0e9]
+
+  vol24_max: [0.0]
+  vol1h_max: [0.0]
+  volspike_max: [0.0]
+
+  take_profit: [0.015]
+  stop_loss: [0.0075]
+  max_hold_sec: [129600]
+
+walk_forward:
+  n_folds: 4
+  walk_forward_mode: rolling
+  train_days: 20
+  test_days: 8
+  objective: expectancy
+  min_trades: 5
+  min_profit_factor: 0.0
+  min_total_trades: 20
+  max_gap_sec: 3600
+
+backtest:
+  fee_bps: 16
+  conservative_intrabar: true

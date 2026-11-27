@@ -32,21 +32,18 @@ static const size_t obiAgrWindowSizePrev = 2700;
 static const double defaultQty = 0.01; // TODO: Пока для BTC
 
 //! ============================================================================
-//! PFD intraday-to-swing: основной вариант из offline walk-forward.
-//! TP 2.0%, SL 0.5%, максимальное удержание 24 часа, без trailing-stop.
+//! PFD live variant C1 (adopted 2026-11-25).
+//! TP 1.5%, SL 0.75%, максимальное удержание 36 часов, без trailing-stop.
 //!
-//! Более консервативный вариант:
-//!   coefTakeProfit = 1.5 / 100.0;   // TP 1.5%
-//!   coefStopLoss   = 0.5 / 100.0;   // SL 0.5%
-//!   tradeTimeOut   = 24h (не меняется)
-//! У него mean net PnL ниже, но median net выше и профиль мягче:
-//! меньше зависимость от нескольких крупных движений.
+//! C1: W=180, sigma=2.0, comb = -intz (pz_weight=0, intz_weight=1),
+//! direction=short, confirm=0, trend EMA 180 against,
+//! vol_ratio window=180 min=0.7, vol24 off.
 //! ============================================================================
-static const double coefTakeProfit = 2.0 / 100.0; // В долях. 2.0%
-static const double coefStopLoss = 0.5 / 100.0; // В долях. 0.5%
+static const double coefTakeProfit = 1.5 / 100.0; // В долях. 1.5%
+static const double coefStopLoss = 0.75 / 100.0; // В долях. 0.75%
 
-//! 24 часа. Раньше было 3300 с.
-static const std::chrono::milliseconds tradeTimeOut = std::chrono::milliseconds(24 * 3600 * 1000);
+//! 36 часов.
+static const std::chrono::milliseconds tradeTimeOut = std::chrono::milliseconds(36 * 3600 * 1000);
 static const uint8_t leverage = 50;
 
 // Отступ лимитной цены для лимитного ордера при входе в сделку
@@ -67,11 +64,13 @@ static const std::chrono::milliseconds baseTime = std::chrono::milliseconds(900 
 static const double tradeFlowCountSigmaBuy = 0.65;
 static const double tradeFlowCountSigmaSell = -0.65;
 
-//! PFD (Price-Flow Divergence), comb = pz - intz.
-//! Параметры соответствуют лучшему offline-варианту 6-24h:
-//!   interval=60s, W=120, sigma=3.0, confirm=1,
-//!   vol_ratio >= 0.8 (rolling median 720 интервалов),
-//!   direction=both, intz_weight=1.0, TP=2%, SL=0.5%, hold=24h.
+//! PFD (Price-Flow Divergence), comb = pz_weight*pz - intz_weight*intz.
+//! Текущий live C1 (2026-11-25):
+//!   interval=60s, W=180, sigma=2.0, confirm=0,
+//!   pz_weight=0.0, intz_weight=1.0 (comb = -intz),
+//!   direction=short, shortOnly=true, trend EMA 180 against,
+//!   vol_ratio window=180, min=0.7, max=off,
+//!   vol24 off, TP=1.5%, SL=0.75%, hold=36h.
 //!
 //! C++ синхронизирован с research: publicTrade.ts группируется в 1s-бары,
 //! цена интервала - VWAP последней доступной секунды, интервалы - фиксированные
@@ -79,26 +78,65 @@ static const double tradeFlowCountSigmaSell = -0.65;
 
 //! Шаг выборки индикатора.
 static const std::chrono::milliseconds pfdIntervalStep = std::chrono::milliseconds(60 * 1000);
-//! Число интервалов в окне W индикатора. 60 с * 120 = 2 часа.
-static const size_t pfdWindowSize = 120;
+//! Число интервалов в окне W индикатора. 60 с * 180 = 3 часа.
+static const size_t pfdWindowSize = 180;
 //! Порог на comb (безразмерный комбо-сигнал).
-//! Buy (моментум): цена обгоняет поток -> comb >= +pfdSigma.
-//! Sell (моментум): цена отстаёт от потока -> comb <= -pfdSigma.
-static const double pfdSigma = 3.0;
+//! Buy: comb >= +pfdSigma; Sell: comb <= -pfdSigma.
+static const double pfdSigma = 2.0;
+
+//! Веса компонентов: comb = pfdPzWeight*pz - pfdIntzWeight*intz.
+//! C1: pz_weight=0, intz_weight=1 -> comb = -intz.
+static const double pfdPzWeight = 0.0;
+static const double pfdIntzWeight = 1.0;
 
 //! Число предыдущих интервалов, на которых должен подтвердиться тот же
-//! сырой сигнал. 0 = без подтверждения, 1 = как в лучшем offline-варианте.
-static const size_t pfdConfirmIntervals = 1;
+//! сырой сигнал. 0 = без подтверждения.
+static const size_t pfdConfirmIntervals = 0;
+
+//! Мастер-флаг: разрешены только шортовые сделки.
+//! true = любые Buy-входы блокируются на уровне торговой логики
+//! (дополнительно к pfdDirection=Short в индикаторе).
+static const bool shortOnly = true;
+
+//! Разрешённое направление входов.
+enum class PfdDirection : uint8_t {
+    Both = 0,
+    Long = 1,
+    Short = 2,
+};
+static constexpr PfdDirection pfdDirection = PfdDirection::Short;
+
+//! Trend-фильтр по EMA цены интервалов.
+//! Aligned: Buy выше EMA / Sell ниже EMA.
+//! Against: Buy ниже EMA / Sell выше EMA (counter-trend).
+enum class PfdTrendMode : uint8_t {
+    Aligned = 0,
+    Against = 1,
+};
+static const size_t pfdTrendEmaSpan = 180;
+static constexpr PfdTrendMode pfdTrendMode = PfdTrendMode::Against;
+static const double pfdTrendStrengthMin = 0.0;
 
 //! Режимный фильтр волатильности: текущий sigPx должен быть в диапазоне
 //! [pfdVolRatioMin, pfdVolRatioMax] от rolling-медианы sigPx за
 //! pfdVolWindowSize интервалов. 0 = фильтр выключен.
-//! В лучшем offline-варианте: window=720 (12ч), min=0.8, max=без ограничения.
-static const size_t pfdVolWindowSize = 720;
-static const double pfdVolRatioMin = 0.8;
+//! C1: window=180 (3ч), min=0.7, max=без ограничения.
+static const size_t pfdVolWindowSize = 180;
+static const double pfdVolRatioMin = 0.7;
 static const double pfdVolRatioMax = 1e9;
+
+//! Фильтр реализованной волатильности за 24 часа (annualized).
+//! vol24 = std(log-returns 60s интервалов, window=1440, ddof=1)
+//!         * sqrt(365 * 24 * 60).
+//! Входы запрещены, если vol24 > pfdVol24Max. 0 = фильтр выключен.
+//! Warmup: нужно pfdVol24MinPeriods доходностей (360 = 6 часов);
+//! до этого сигналы подавляются, как в Python research (NaN -> no entry).
+static const size_t pfdVol24WindowSize = 1440;
+static const size_t pfdVol24MinPeriods = 360;
+static const double pfdVol24Max = 0.0; // off in C1
+
 //! Warmup как в pandas research: pfdVolWindowSize значений sigPx, включая
-//! нули до заполнения W+1 цен. При interval=60s первая rolling-медиана доступна
-//! через 720 интервалов (12 часов); до этого сигналы подавляются.
+//! нули до заполнения W+1 цен. Первая rolling-медиана доступна через
+//! pfdVolWindowSize интервалов; до этого сигналы подавляются.
 
 } // namespace settings

@@ -303,6 +303,11 @@ void TradeManager::setPosition(const PositionHFT &position) {
 }
 
 void TradeManager::makeTrade(const double price, const Side &side) {
+    if (settings::shortOnly && side == Side_Buy) {
+        std::cout << "TradeManager::makeTrade: long trades disabled (shortOnly)" << std::endl;
+        return;
+    }
+
     if (hasOpenTrade()) {
         if (tradeIsOpen_ && sideIsEqual(side)) {
             startTrade_ = std::chrono::steady_clock::now();

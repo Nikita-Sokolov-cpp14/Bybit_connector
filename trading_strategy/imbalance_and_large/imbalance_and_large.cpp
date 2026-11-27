@@ -180,6 +180,11 @@ void ImbalanceAndLarge::onMarketUpdate() {
     }
 
     if (signalTotal_.value() == Side_Buy) {
+        if (settings::shortOnly) {
+            //! Long trades are disabled for the current live variant.
+            signalTotal_ = std::nullopt;
+            return;
+        }
         tradeManager_.makeTrade(currentBestAskPrice_, Side_Buy);
     } else {
         tradeManager_.makeTrade(currentBestBidPrice_, Side_Sell);

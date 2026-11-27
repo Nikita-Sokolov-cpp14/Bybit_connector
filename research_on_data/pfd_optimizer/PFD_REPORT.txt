@@ -1066,6 +1066,9 @@ recency_half_life_days=14, max_gap_sec=3600.
 4.19. Проверка live-варианта TP 2% / SL 0.5% на обновлённом файле
       aggregated_1s (2026-11-18)
 
+Примечание: это проверка старого live, без vol24-фильтра.
+Новый live с 2026-11-20 включает vol24 <= 45% (раздел 4.25).
+
 Файл: research_on_data/aggregated_1s/aggregated_1s.csv
   3 924 995 строк, 2026-09-17 15:09 ... 2026-11-18 13:28,
   63 календарных дня, один разрыв 31.7 ч (2026-11-11 -> 11-12).
@@ -1261,6 +1264,8 @@ recency_half_life_days=14, max_gap_sec=3600.
   3. Поэтому менять live TP2/SL0.5 на основе этого подбора
      не следует. Он остаётся лучшим из проверенных вариантов
      на полном 2-месячном окне.
+     (Позже, 2026-11-20, был отдельно принят входной vol24<=45%;
+     см. 4.25.)
 
   4. Если всё же нужен более мягкий риск-профиль, то
      B (TP2/SL2) - самый сбалансированный кандидат:
@@ -1782,7 +1787,7 @@ fee 16 bps, gap 3600, recency half-life 14 дней.
 4.24.1. Лучшие in-sample конфиги против live
 
   Вариант              Сделок  Win     Net       PF     DD      Streak  Last14d  Last7d
-  live TP2/SL0.5       54      38.9%   +6.134%   1.247  4.95%   7       -4.088%  -2.370%
+  live (без vol24)     54      38.9%   +6.134%   1.247  4.95%   7       -4.088%  -2.370%
   best_net             31      64.5%   +17.055%  2.679  3.85%   3       +1.632%   0.000%
   best_live_exit_net   29      58.6%   +15.182%  2.666  1.73%   3       +0.860%   0.000%
   best_wexp            17      70.6%   +10.410%  3.127  3.94%   4       +3.360%   0.000%
@@ -1814,6 +1819,9 @@ fee 16 bps, gap 3600, recency half-life 14 дней.
   То есть одного порога 45% достаточно, чтобы убрать ноябрьскую
   серию убытков и улучшить все метрики. Порог 50% слабее:
   в последнюю неделю он еще пропускает 2 убыточные сделки.
+
+  Решение 2026-11-20: этот вариант принят как live и добавлен в C++;
+  см. раздел 4.25.
 
 4.24.2. Маргинальный эффект фильтров (live exits, 61 день)
 
@@ -1904,6 +1912,216 @@ fee 16 bps, gap 3600, recency half-life 14 дней.
   output/research/reopt_2m_vol/{direct,oos,candidates_eval.csv,
                                  candidates_weekly.csv}
 
+
+4.25. LIVE UPDATE 2026-11-20: принят vol24 <= 45% (C++)
+
+Примечание: с 2026-11-25 этот live заменён на C1 (раздел 4.26).
+
+Решение: текущий live-вариант = W120, sigma3.0, confirm1, intz1,
+vol_ratio>=0.8, TP2%, SL0.5%, hold24ч + входной фильтр vol24<=45%.
+Фильтр добавлен в C++ (см. ниже). TP/SL/сигнал не менялись.
+
+4.25.1. Метрики нового live
+
+  63 дня (2026-09-17 ... 11-18):
+    33 сделки, win 54.5%, net +14.402%, PF 2.244,
+    DD 1.733%, max 3 убытка подряд, TP/SL/timeout 14/14/5.
+
+  Последние 2 недели:
+    last14: +0.900% (5 сделок)
+    last7:   0.000% (0 сделок)
+    Nov15-17: 0.000% (0 сделок)
+
+  Старый live (без vol24) на том же окне:
+    54 сделки, +6.134%, PF 1.247, DD 4.95%, streak 7,
+    last14 -4.088%, last7 -2.370%, Nov15-17 -4.46%.
+
+  Два года (805 дней, 10 блоков по 45 дней):
+                        old live    new live
+    Сделок              996         649
+    Net за 805д         -302.9%     -173.7%
+    PF                  0.513       0.558
+    Max DD              320.1%      201.1%
+    Mean net / 45д      -16.84%     -9.79%
+    Median net / 45д    -17.02%     -7.97%
+    Прибыльных 45д      1/10        1/10
+
+  То есть на 2 годах фильтр примерно вдвое сокращает убыток,
+  но стратегия остается убыточной. Плюс на 2 месяцах - режимный.
+
+4.25.2. Что именно добавлено в C++
+
+  settings.h:
+    pfdVol24WindowSize  = 1440   // 24ч по 60s интервалам
+    pfdVol24MinPeriods  = 360    // 6ч warmup
+    pfdVol24Max         = 0.45   // 45%, 0 = фильтр выключен
+
+  price_flow_divergence:
+    - на каждом закрытом 60s интервале считается
+      logRet = log(priceVwap / prevPriceVwap);
+    - поддерживается кольцевой буфер 1440 доходностей и
+      скользящие sum/sumSq;
+    - при разрыве данных > 1ч окно vol24 сбрасывается, как в research;
+    - vol24 = sqrt((sumSq - sum^2/n)/(n-1)) * sqrt(365*24*60);
+    - при n < 360 vol24Ok=false -> новые входы запрещены;
+    - в checkSignal: если pfdVol24Max > 0 и
+      (!vol24Ok || vol24 > pfdVol24Max) -> сигнал Unknown;
+    - уже открытая позиция не закрывается, фильтр только входной;
+    - vol24 добавлен в CSV-лог price_flow_divergence.csv.
+
+  Сборка: cmake --build build -j8 прошла успешно (connector собран).
+
+4.25.3. Оговорки
+
+  - порог 45% выбран на 63 днях и 13-месячном 1m proxy;
+    нужен forward/demo-мониторинг 2-4 недели;
+  - на 2 годах новый live все еще убыточен, поэтому это
+    риск-фильтр, а не доказанный edge;
+  - в high-vol торговли почти не будет (33 сделки за 2 месяца
+    вместо 54; последняя неделя - 0 сделок);
+  - при смене режима фильтр не закрывает уже открытую позицию;
+    решение о принудительном закрытии не принималось.
+
+
+4.26. LIVE UPDATE 2026-11-25: принят C1 (short flow fade)
+
+Решение: текущий live — C1 из C1_params.yaml. Предыдущий live
+(TP2/SL0.5 + vol24<=45%) заменён.
+
+4.26.1. Параметры C1
+
+  interval_sec        = 60
+  window_size         = 180
+  sigma               = 2.0
+  price_source        = vwap
+  signal_mode         = momentum
+  pz_weight           = 0.0
+  intz_weight         = 1.0       -> comb = -intz
+  direction           = short
+  confirm_intervals   = 0
+  trend_ema_span      = 180
+  trend_filter_mode   = against
+  trend_strength_min  = 0.0
+  autocorr_window     = 0         (off)
+  vol_window          = 180
+  vol_ratio_min       = 0.7
+  vol_ratio_max       = 1e9       (off)
+  vol24_max           = 0         (off)
+  vol1h_max           = 0         (off)
+  volspike_max        = 0         (off)
+  take_profit         = 1.5%
+  stop_loss           = 0.75%
+  max_hold_sec        = 129600    (36ч)
+
+  Смысл: Sell при intz >= +2 (сильный агрессивный поток покупок),
+  только если цена выше EMA180 (trend against) и volRatio >= 0.7.
+  Buy-сигналы отбрасываются (direction=short).
+
+4.26.2. Как получен C1
+
+  Источник: C1_params.yaml.
+  Датасет: data/BTCUSDT_short_new/aggregate_1s.csv,
+  2026-10-04 ... 2026-11-24. Fee 16 bps, conservative intrabar.
+  Walk-forward: rolling train20/test8, 4 фолда.
+    40 сделок, time in position 35.9%;
+    median net 4.85%/фолд, total 17.7% (сумма fold means);
+    PF 2.50, max DD 1.61%, прибыльных фолдов 100%;
+    fold totals 15.2 / 15.9 / 17.7 / 14.9%.
+
+  Оговорка автора: C1 выбирался с использованием test-метрик.
+  Честный walk-forward перевыбор на train дает ~3-6% за те же 32 дня.
+  15-18% - верхняя граница, не гарантия.
+
+4.26.3. Проверка на исходном файле C1
+
+  data_loader/BTCUSDT_short_new/aggregate_1s.csv:
+    3 279 940 строк, 2026-10-04..2026-11-24, 52 дня, разрывов >1ч нет.
+
+  C1, walk-forward 20/8, 4 фолда:
+    fold 1:  9 сделок, +4.54%, PF 2.79, DD 1.07%
+    fold 2:  9 сделок, +2.01%, PF 1.59, DD 2.14%
+    fold 3: 12 сделок, +5.16%, PF 2.21, DD 2.14%
+    fold 4: 10 сделок, +6.03%, PF 3.71, DD 1.07%
+    total +17.744%, 40 сделок, 4/4 прибыльных,
+    median 4.85%/фолд, median PF 2.496, median DD 1.605%.
+
+  Это точное совпадение с C1_params.yaml (40 сделок, 17.7%, PF2.50,
+  DD1.61%, 100% фолдов).
+
+  Полное 52-дневное окно (fixed):
+    54 сделки, win 57.4%, +12.137%, PF1.51, DD5.76%, streak5,
+    TP/SL/timeout 30/22/2; last14 +9.88%, last7 +4.83%.
+    Все 40 walk-forward сделок — short (long нет).
+
+  Эффект short-only (те же параметры, меняется только direction):
+    Датасет                  short      both       long
+    исходный файл, full 52д   +12.14%    -27.40%    -43.22%
+    2 года, mean net / 45д    -15.33%    -22.90%    -19.28%
+  Short-only заметно лучше, но на 2 годах все равно убыточен.
+
+  На другом 63-дневном файле (aggregated_1s.csv, другой фид):
+    4 фолда 20/8: +1.80%, 34 сделки, 2/4;
+    полное 61-дневное окно: -6.46%, 62 сделки, PF0.82, DD11.55%;
+    2026-10-04..11-18: +2.84%.
+  На исходном фиде за тот же период 2026-10-04..11-18: +7.31%.
+  Разница между файлами - фид/агрегация, а не параметры.
+
+  2 года (805 дней, 10 блоков по 45 дней):
+    1019 сделок, net -267.1%, PF 0.609, max DD 278.8%,
+    mean net / 45д -15.33%, median -16.55%,
+    прибыльных 45д-блоков 1/10.
+
+  Вывод: на исходном файле C1 подтверждается и в полном окне
+  (+12.14%), но результат чувствителен к фиду; на другом 63-дневном
+  файле и на 2 годах прибыльность не подтверждается.
+
+4.26.4. C++: что добавлено под C1
+
+  settings.h:
+    pfdWindowSize=180, pfdSigma=2.0, pfdConfirmIntervals=0,
+    pfdPzWeight=0.0, pfdIntzWeight=1.0,
+    shortOnly=true (мастер-флаг: Buy блокируется в торговой логике),
+    PfdDirection::Short, pfdTrendEmaSpan=180,
+    PfdTrendMode::Against, pfdTrendStrengthMin=0.0,
+    pfdVolWindowSize=180, pfdVolRatioMin=0.7,
+    pfdVol24Max=0 (off),
+    TP=1.5%, SL=0.75%, tradeTimeOut=36ч.
+
+  price_flow_divergence:
+    - comb = pzWeight*pz - intzWeight*intz (было жестко pz - intz);
+    - добавлен direction gate (Both/Long/Short);
+    - добавлен trend EMA filter (Aligned/Against + strength);
+    - confirm=0: capacity rawSignalSeries защищена (max(1,N));
+    - если intzWeight=0, stdFlow больше не требуется (как в research);
+    - vol24/vol1h/volspike остаются в коде, в C1 выключены.
+
+  Сборка: cmake --build build -j8 успешна, connector собран.
+
+4.26.5. Аудит фильтров C++
+
+  Проверены:
+    - confirm: логика корректна для N>=1; для N=0 исправлена
+      capacity=0; сейчас confirm не используется.
+    - vol_ratio: rolling median по sigPx (окно 180), warmup и
+      границы соответствуют research.
+    - vol24: формула, ddof=1, annualization, warmup 360,
+      сброс на gap > 1ч; в C1 выключен (max=0).
+    - trend: EMA(span, adjust=False) и режимы aligned/against
+      реализованы; для C1 against + short.
+    - direction: short-only gate добавлен;
+    - shortOnly=true: TradeManager::makeTrade отклоняет Side_Buy,
+      ImbalanceAndLarge не открывает long.
+
+  Найдены и исправлены:
+    1) direction отсутствовал -> добавлен;
+    2) pz/intz weights были жестко 1/1 -> добавлены;
+    3) trend-фильтр отсутствовал -> добавлен;
+    4) confirm=0 мог создать circular_buffer capacity 0 -> защищено;
+    5) при intz_weight=0 код требовал stdFlow -> исправлено.
+
+  Не реализованы (C1 не использует): autocorr-фильтр,
+  signal_mode=reversal, price_source=close, vol1h, volspike.
+
 --------------------------------------------------------------------------------
 5. ПАРАМЕТРЫ ВАРИАНТОВ
 --------------------------------------------------------------------------------
@@ -1965,57 +2183,64 @@ params:
 
 
 --------------------------------------------------------------------------------
-5.2. Лучший вариант по expectancy + риск-метрикам (TP 2%)
+5.2. Текущий live C1 (с 2026-11-25)
 --------------------------------------------------------------------------------
 
-Файл: config_expectancy_best.yaml
-
-walk_forward:
-  n_folds: 5
-  walk_forward_mode: rolling
-  objective: expectancy
-  train_days: 6
-  test_days: 6
-  min_trades: 0          # fixed-config evaluation; search uses >=3
-  min_win_rate: 0.0
-  min_profit_factor: 0.0 # search uses 1.2
-  max_drawdown_pct: null # search uses 2.0
-  min_expectancy_pct: null
-  min_total_trades: 0
-
-backtest:
-  fee_bps: 16.0
-  conservative_intrabar: true
+Файлы: C1_params.yaml, config_expectancy_best.yaml
 
 params:
   interval_sec: [60]
-  window_size: [120]
-  sigma: [3.0]
+  window_size: [180]
+  sigma: [2.0]
   price_source: [vwap]
   signal_mode: [momentum]
-  confirm_intervals: [1]
-  trend_ema_span: [0]
-  trend_filter_mode: [aligned]
-  direction: [both]
-  pz_weight: [1.0]
+  direction: [short]
+  pz_weight: [0.0]
   intz_weight: [1.0]
+  confirm_intervals: [0]
+
+  trend_ema_span: [180]
+  trend_filter_mode: [against]
   trend_strength_min: [0.0]
+
   autocorr_window: [0]
   autocorr_mode: [follow]
   autocorr_threshold: [0.0]
-  vol_window: [720]
-  vol_ratio_min: [0.8]
-  vol_ratio_max: [1000000000.0]
-  take_profit: [0.02]
-  stop_loss: [0.005]
-  max_hold_sec: [86400]
+
+  vol_window: [180]
+  vol_ratio_min: [0.7]
+  vol_ratio_max: [1.0e9]
+
+  vol24_max: [0.0]
+  vol1h_max: [0.0]
+  volspike_max: [0.0]
+
+  take_profit: [0.015]
+  stop_loss: [0.0075]
+  max_hold_sec: [129600]
+
+walk_forward:
+  n_folds: 4
+  walk_forward_mode: rolling
+  train_days: 20
+  test_days: 8
+  objective: expectancy
+  min_trades: 5
+  min_profit_factor: 0.0
+  min_total_trades: 20
+  max_gap_sec: 3600
+
+backtest:
+  fee_bps: 16
+  conservative_intrabar: true
 
 Пояснения:
-  - TP=2.0%, SL=0.5%, max_hold=24ч.
-  - vol_window=720 (12ч), vol_ratio_min=0.8, верхняя граница отключена.
-  - intz_weight=1.0 - исходная формула comb = pz - intz.
-  - В поисковой сетке config_expectancy.yaml включены ограничения
-    PF >= 1.2, maxDD <= 2%, expectancy >= 0, total_test_trades >= 20.
+  - comb = -intz (pz_weight=0, intz_weight=1).
+  - direction=short: Buy-сигналы отбрасываются.
+  - trend EMA 180 against: Sell разрешён только при цене выше EMA.
+  - vol_ratio: окно 180, минимум 0.7, верхняя граница off.
+  - vol24/vol1h/volspike выключены.
+  - TP 1.5%, SL 0.75%, hold 36ч.
 
 --------------------------------------------------------------------------------
 6. РЕКОМЕНДАЦИИ
@@ -2036,7 +2261,9 @@ params:
 
 Описание live-варианта:
     LIVE_VARIANT.md   - как получен текущий live-вариант: настройки PFD,
-                        фильтры, история выбора, vol-фильтры (раздел 4.21)
+                        фильтры, история выбора, vol-фильтры (4.21-4.25)
+    PFD_MODEL.md      - модель индикатора и каталог всех параметров
+                        (без оптимальных значений)
 
 Основной код:
     pfd_optimizer/pfd_indicator.py   - индикатор, режимные фильтры
@@ -2052,7 +2279,8 @@ params:
     config_regime.yaml   - вариант с фильтром волатильности, TP 1% / hold 4ч
     config_compromise.yaml - компромиссный вариант TP 1.5% / SL 0.5% / hold 24ч
     config_expectancy.yaml - сетка 6-24ч с objective=expectancy и риск-лимитами
-    config_expectancy_best.yaml - лучший вариант TP 2% / SL 0.5% / hold 24ч
+    C1_params.yaml       - текущий live C1 (2026-11-25)
+    config_expectancy_best.yaml - текущий live C1 (копия C1_params.yaml)
 
 Диагностика:
     research_pfd.py      - directional accuracy по горизонтам и блокам
