@@ -3,11 +3,25 @@
 Offline grid search + walk-forward for **Price-Flow Divergence (PFD)** on Bybit
 1-second aggregated data.
 
-Current live (since 2026-11-25): **C1** — W180, sigma2.0, `comb = -intz`
-(pz_weight 0, intz_weight 1), short-only, EMA180 against, vol_ratio 180/0.7,
-TP1.5%/SL0.75%/hold36h; vol24/vol1h/volspike are off. It is implemented in C++
-(`settings.h`, `PriceFlowDivergence`). Live variant derivation:
-[`LIVE_VARIANT.md`](LIVE_VARIANT.md).
+Current live (since 2026-11-27): **S1 + RSI(14)<50 on 15m + short regime**.
+S1: 300s / W60 / sigma2.0 / `comb = pz + intz` / confirm1, short-only,
+TP3%/SL0.75%/hold48h. Entry also requires RSI(14) on the last completed 15m
+bar < 50 and the daily `ema_20_100_c3` regime = short. C++:
+`settings.h`, `PriceFlowDivergence`, `Rsi14`, `RegimeEma`. Live variant
+derivation: [`LIVE_VARIANT.md`](LIVE_VARIANT.md).
+
+Fixed S1 on the 2-year file (805 days, fee 16 bps):
+
+| Variant | Trades | Net | PF | DD | 10x45d mean | Positive |
+|---|---:|---:|---:|---:|---:|---:|
+| S1 | 358 | -77.04% | 0.73 | 88.2% | -1.65% | 3/10 |
+| S1 + RSI<50 15m | 313 | -46.95% | 0.80 | 60.8% | +0.16% | 5/10 |
+| **S1 + RSI + short regime** | **52** | **+11.86%** | **1.33** | **8.0%** | **+1.67%** | **5/10** |
+
+The regime filter is the main improvement: it removes most bad periods. Only
+52 trades over two years, so the edge is thin; forward test is required.
+
+> Historical: C1 was live on 2026-11-25..11-27 and was replaced by S1+RSI+regime.
 
 C1 validation on its source file `data_loader/BTCUSDT_short_new`: 4 folds
 train20/test8 give **+17.74%**, 40 trades, 4/4 profitable (median 4.85%/fold,
@@ -286,6 +300,13 @@ volspike_max: 0.0   # block entries when vol1h / vol24 > x
 `0` disables a gate. `compute_regime_features` now returns `vol24`, `vol1h`
 and `volspike`; `compute_signals_from_components` applies the thresholds.
 Old configs are unchanged (all gates default to off).
+
+The current live S1 also uses two filters implemented in C++ outside this
+optimizer grid: RSI(14) on 15m < 50, and the daily `ema_20_100_c3` regime
+(trade only in `short`). The regime seed `resources/regime_daily.csv` covers
+completed days since 2024-09-01; without it the regime warmup is 60 days. Refresh it with
+`python3 resources/update_regime_daily.py` (Bybit kline API, log-file fallback;
+it also appends the current partial day from the live log).
 
 `config_vol_filters.yaml` varies the three gates on top of the fixed live
 signal (256 configs). On the 61-day window the best in-sample combos reach

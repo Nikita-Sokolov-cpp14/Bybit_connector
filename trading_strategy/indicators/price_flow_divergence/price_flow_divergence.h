@@ -2,6 +2,8 @@
 
 #include "data_structures/common_data.h"
 #include "data_structures/public_trade.h"
+#include "regime_ema.h"
+#include "rsi14.h"
 
 #include <atomic>
 #include <cstdint>
@@ -67,6 +69,11 @@ private:
     struct SecondAggregate {
         double priceVolume = 0.0;
         double volume = 0.0;
+        double high = 0.0;
+        double low = 0.0;
+        double first = 0.0;
+        double last = 0.0;
+        bool hasPrice = false;
     };
 
     //! Накопленные объёмы за текущий интервал (для нормированного потока).
@@ -101,6 +108,17 @@ private:
     //! EMA цены интервалов для trend-фильтра.
     double ema_;
     bool emaInitialized_;
+    //! RSI(14) на закрытых 15m-барах.
+    Rsi14 rsi15_;
+    //! Дневной режим ema_20_100_c3.
+    RegimeEma regime_;
+    //! Агрегация текущего UTC-дня для режима.
+    uint64_t currentDayStart_;
+    double dayOpen_;
+    double dayHigh_;
+    double dayLow_;
+    double dayClose_;
+    bool dayActive_;
     //! История сырых сигналов для подтверждения (N предыдущих интервалов).
     boost::circular_buffer<Side> rawSignalSeries_;
 
@@ -131,6 +149,8 @@ private:
     void updateVolatilityRegime();
     void updateRealizedVolatility();
     void updateTrendEma();
+    void updateRsi15(double close);
+    void updateDailyRegime(double open, double high, double low, double close);
     bool trendAllows(Side side) const;
     bool directionAllows(Side side) const;
     void checkSignal();

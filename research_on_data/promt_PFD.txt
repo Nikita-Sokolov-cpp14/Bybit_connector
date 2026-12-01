@@ -486,3 +486,19 @@ else: signal = 0
   autocorr/reversal/close/vol1h/volspike не реализованы (C1 не использует).
 - Документация: LIVE_VARIANT.md, PFD_REPORT.txt 4.26, 5.2,
   HYPOTHESES_TODO.txt 26, README.md.
+
+Дополнение: live заменен на S1 + RSI(14)<50 15m + short-режим (2026-11-27):
+- Параметры: 300s, W60, sigma2, pz1/intz1, confirm1, short-only,
+  TP3/SL0.75/hold48h; RSI(14) 15m < 50; режим ema_20_100_c3 = short.
+- 2 года, fixed S1: 358 сделок -77.04%, PF0.726, DD88.2%, 3/10.
+  S1+RSI: 313, -46.95%, PF0.802, DD60.8%, 5/10.
+  S1+RSI+REG: 52, +11.86%, PF1.326, DD8.0%, 5/10.
+- C++: Rsi14 (точная рекурсия, seed от первого delta; ошибка ~4e-11),
+  RegimeEma (0 расхождений с reference_daily.csv на 816 переходах),
+  RSI обновляется на 15m, дневной OHLC и режим — на границе UTC-дня.
+- Warmup режима: 60 дней. Seed resources/regime_daily.csv (817 дней,
+  до 2026-11-26) загружается при старте, поэтому ждать не нужно.
+  Файл надо обновлять/дописывать ежедневно; старт лучше в 00:00 UTC.
+- settings: shortOnly=true, rsiFilterEnabled, regimeFilterEnabled.
+- Документация: LIVE_VARIANT.md, PFD_REPORT.txt 4.27, 5.2,
+  HYPOTHESES_TODO.txt 27, README.md.

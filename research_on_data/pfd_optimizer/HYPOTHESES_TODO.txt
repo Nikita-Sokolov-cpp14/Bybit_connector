@@ -1509,3 +1509,62 @@ trading_strategy/indicators/price_flow_divergence/*,
 LIVE_VARIANT.md, PFD_REPORT.txt 4.26, README.md, promt_PFD.txt.
 
 ================================================================================
+
+================================================================================
+27. LIVE UPDATE 2026-11-27: S1 + RSI(14)<50 15m + SHORT-РЕЖИМ
+================================================================================
+
+Решение: текущий live = S1 + RSI(14)<50 на 15m + режим ema_20_100_c3
+(торгуем только short). C1 заменён.
+
+27.1. ПАРАМЕТРЫ
+---------------
+  interval=300, W=60, sigma=2.0, pz1/intz1 (comb=pz+intz), confirm1,
+  direction=short, shortOnly=true, trend/vol off,
+  RSI(14) 15m < 50, regime=short,
+  TP3%, SL0.75%, hold48ч.
+
+27.2. RSI
+---------
+  Wilder RSI, seed от первого delta, avg += (x-avg)/14.
+  Готов после 14 delta; используется последний закрытый 15m-бар.
+  C++ Rsi14 сверен с rsi15_unit_vector.csv: max error ~4e-11.
+
+27.3. РЕЖИМ
+-----------
+  ema_20_100_c3: EMA20/100, slope10, ret20, ll20, atr14, reb20/atr;
+  автомат flat/long/short/rebound, confirm3, min_dwell5;
+  warmup 60 дней; regime[t]=regime_close[t-1].
+  C++ RegimeEma: 0 расхождений с reference_daily.csv на 816 переходах.
+  Seed: resources/regime_daily.csv (завершённые дни с 2024-09-01,
+  обновляется скриптом). Без seed live не торгует 60 дней.
+  Обновление: resources/update_regime_daily.py (Bybit kline API,
+  fallback на log_files/aggregated_1s.csv, иначе ERROR).
+  Текущий partial-день добавляется из лога; C++ берет его как начало
+  дневного OHLC, а режим считает по завершенным дням. Если seed нет
+  или <61 дня — FATAL, бот не стартует. Файл обновлять ежедневно;
+  старт не в 00:00 UTC дает неполный первый день.
+
+27.4. 2 ГОДА (805 дней, fee16)
+------------------------------
+  S1:                358 сделок, -77.04%, PF0.726, DD88.2%, 3/10.
+  S1+RSI:            313, -46.95%, PF0.802, DD60.8%, 5/10.
+  S1+RSI+REG:        52, +11.86%, PF1.326, DD8.0%, 5/10,
+                     10x45д mean +1.67%.
+  RSI сокращает убыток; режим убирает большую часть плохих периодов.
+  Но 52 сделки — мало; независимого holdout нет.
+
+27.5. C++
+---------
+  settings: S1 + shortOnly + RSI/regime flags + seed path.
+  Rsi14: rsi14.h; RegimeEma: regime_ema.h.
+  price_flow_divergence: RSI на 15m, дневной OHLC/режим, gates в checkSignal.
+  trade_manager/imbalance: shortOnly блокирует Buy.
+  Сборка connector успешна.
+
+Файлы: S1_rsi15_params.yaml, config_expectancy_best.yaml,
+trading_strategy/settings.h, indicators/price_flow_divergence/*,
+resources/regime_daily.csv, LIVE_VARIANT.md, PFD_REPORT.txt 4.27,
+README.md, promt_PFD.txt.
+
+================================================================================

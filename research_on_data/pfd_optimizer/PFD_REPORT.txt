@@ -1985,6 +1985,8 @@ vol_ratio>=0.8, TP2%, SL0.5%, hold24ч + входной фильтр vol24<=45%.
 
 4.26. LIVE UPDATE 2026-11-25: принят C1 (short flow fade)
 
+Примечание: с 2026-11-27 C1 заменён на S1 + RSI + short-режим (4.27).
+
 Решение: текущий live — C1 из C1_params.yaml. Предыдущий live
 (TP2/SL0.5 + vol24<=45%) заменён.
 
@@ -2122,6 +2124,90 @@ vol_ratio>=0.8, TP2%, SL0.5%, hold24ч + входной фильтр vol24<=45%.
   Не реализованы (C1 не использует): autocorr-фильтр,
   signal_mode=reversal, price_source=close, vol1h, volspike.
 
+
+4.27. LIVE UPDATE 2026-11-27: S1 + RSI(14)<50 + short-режим
+
+Решение: текущий live — вариант S1 с фильтром RSI(14)<50 на 15m
+и режимным фильтром ema_20_100_c3 (торгуем только short).
+
+4.27.1. Параметры
+
+  interval=300s, W=60, sigma=2.0, vwap, momentum,
+  pz_weight=1.0, intz_weight=1.0 (comb = pz + intz),
+  direction=short, shortOnly=true, confirm=1,
+  trend/vol_ratio/vol24/vol1h/volspike off,
+  RSI(14) 15m < 50 (строго),
+  regime = short (ema_20_100_c3),
+  TP=3.0%, SL=0.75%, hold=48ч.
+
+4.27.2. RSI-фильтр
+
+  RSI по Уайлдеру, period=14:
+    avg_gain[1]=gain[1], avg_loss[1]=loss[1] (seed от первого delta);
+    avg += (x - avg) / 14;
+    rsi = 100 - 100/(1+avg_gain/avg_loss).
+  Готов после 14 delta (15 баров 15m).
+  Используется последний закрытый 15m-бар: bar_close <= signal_ts.
+  Вход разрешён только при rsi < 50; иначе сигнал игнорируется.
+  Валидация C++ Rsi14 против research/rsi: max abs error ~4e-11.
+
+4.27.3. Режим ema_20_100_c3
+
+  Дневные UTC-бары; EMA20/100 (ewm adjust=False), slope10/close,
+  ret20, ll20 (min_periods=5), atr14=(high-low)/close, reb20/atr.
+  long: close>ema100 & ema20>ema100 & slope>0 & ret20>+4%.
+  short: close<ema100 & ema20<ema100 & slope<0 & ret20<-4%.
+  reb: rebAtr>2 или close>ema20.
+  Автомат flat/long/short/rebound, confirm=3, min_dwell=5.
+  regime[t] = regime_close[t-1]; первые 60 дней warmup -> flat.
+  C++ RegimeEma сверен с reference_daily.csv: 0 расхождений на 816 переходах.
+
+  Seed: resources/regime_daily.csv (завершённые дни с 2024-09-01;
+  обновляется скриптом). Без seed live ждёт 60 дней.
+  Обновление: python3 resources/update_regime_daily.py — проверяет
+  свежесть и дыры, догружает с Bybit kline API, fallback на
+  log_files/aggregated_1s.csv; если нет нигде — ERROR.
+  Текущий незавершённый день добавляется из лога; C++ при старте
+  строит режим по завершённым дням, а partial-строку сегодняшнего дня
+  использует как начало дневного OHLC и дополняет live-интервалами.
+  Если seed отсутствует/нечитаем или короче 61 дня — FATAL, бот не стартует.
+  При старте не в 00:00 UTC первый день неполный — для точного режима
+  нужен seed и старт в 00:00 UTC.
+
+4.27.4. Проверка на 2 годах
+
+  Фиксированный S1, 805 дней, fee 16 bps:
+
+    Вариант                  Сделок  Net       PF     DD      Серия  10x45д mean  Плюсовых
+    S1                       358     -77.04%   0.726  88.2%   13     -1.65%       3/10
+    S1 + RSI<50 15m          313     -46.95%   0.802  60.8%   13     +0.16%       5/10
+    S1 + RSI + short regime  52      +11.86%   1.326   8.0%   5      +1.67%       5/10
+
+  То есть RSI сокращает убыток, а short-режим убирает большую часть
+  плохих периодов. На 2 годах итог положительный, но всего 52 сделки
+  (~2.2/мес) — статистически мало. S1 выбирался на short-окнах из этой
+  же истории, независимого holdout нет.
+
+  На 9 чужих short-окнах (S1_params): S1 50 сделок +5.74%,
+  S1+RSI 43 сделки +13.23%, PF 1.48, DD 6.95%.
+
+4.27.5. C++
+
+  settings.h: S1-параметры, shortOnly=true,
+    rsiFilterEnabled=true, rsiPeriod=14, rsiEntryThreshold=50,
+    regimeFilterEnabled=true, regimeSeedPath.
+  Rsi14 (rsi14.h): точная рекурсия, seed от первого delta.
+  RegimeEma (regime_ema.h): дневные признаки, автомат, warmup 60, seed.
+  price_flow_divergence:
+    - RSI обновляется на закрытии каждого 15m-бара (каждый 3-й 5m);
+    - дневной OHLC агрегируется из 5m, режим обновляется на границе UTC-дня;
+    - checkSignal блокирует вход при RSI>=50 или режиме != short.
+  trade_manager: shortOnly отклоняет Side_Buy.
+  imbalance_and_large: Buy не открывает long.
+  RSI и режим — только входные фильтры; открытая позиция не закрывается
+  при смене режима/RSI.
+  Сборка connector успешна.
+
 --------------------------------------------------------------------------------
 5. ПАРАМЕТРЫ ВАРИАНТОВ
 --------------------------------------------------------------------------------
@@ -2183,51 +2269,68 @@ params:
 
 
 --------------------------------------------------------------------------------
-5.2. Текущий live C1 (с 2026-11-25)
+5.2. Текущий live S1 + RSI + short-режим (с 2026-11-27)
 --------------------------------------------------------------------------------
 
-Файлы: C1_params.yaml, config_expectancy_best.yaml
+Файлы: S1_rsi15_params.yaml, config_expectancy_best.yaml
 
 params:
-  interval_sec: [60]
-  window_size: [180]
+  interval_sec: [300]
+  window_size: [60]
   sigma: [2.0]
   price_source: [vwap]
   signal_mode: [momentum]
   direction: [short]
-  pz_weight: [0.0]
+  pz_weight: [1.0]
   intz_weight: [1.0]
-  confirm_intervals: [0]
+  confirm_intervals: [1]
 
-  trend_ema_span: [180]
-  trend_filter_mode: [against]
+  trend_ema_span: [0]
+  trend_filter_mode: [aligned]
   trend_strength_min: [0.0]
 
   autocorr_window: [0]
   autocorr_mode: [follow]
   autocorr_threshold: [0.0]
 
-  vol_window: [180]
-  vol_ratio_min: [0.7]
+  vol_window: [0]
+  vol_ratio_min: [0.0]
   vol_ratio_max: [1.0e9]
 
   vol24_max: [0.0]
   vol1h_max: [0.0]
   volspike_max: [0.0]
 
-  take_profit: [0.015]
+  take_profit: [0.03]
   stop_loss: [0.0075]
-  max_hold_sec: [129600]
+  max_hold_sec: [172800]
+
+entry_filter:
+  enabled: true
+  indicator: rsi
+  timeframe: 15m
+  period: 14
+  threshold: 50.0
+  comparison: "<"
+  apply_to: entries
+  on_not_ready: block
+
+regime_filter:
+  enabled: true
+  variant: ema_20_100_c3
+  trade_regime: short
+  seed_csv: ../resources/regime_daily.csv
+  warmup_days: 60
 
 walk_forward:
-  n_folds: 4
+  n_folds: 2
   walk_forward_mode: rolling
   train_days: 20
   test_days: 8
   objective: expectancy
-  min_trades: 5
+  min_trades: 3
   min_profit_factor: 0.0
-  min_total_trades: 20
+  min_total_trades: 0
   max_gap_sec: 3600
 
 backtest:
@@ -2235,14 +2338,11 @@ backtest:
   conservative_intrabar: true
 
 Пояснения:
-  - comb = -intz (pz_weight=0, intz_weight=1).
-  - direction=short: Buy-сигналы отбрасываются.
-  - trend EMA 180 against: Sell разрешён только при цене выше EMA.
-  - vol_ratio: окно 180, минимум 0.7, верхняя граница off.
-  - vol24/vol1h/volspike выключены.
-  - TP 1.5%, SL 0.75%, hold 36ч.
+  - comb = pz + intz; short-only.
+  - RSI(14) 15m < 50, только входы.
+  - Режим ema_20_100_c3: торгуем только short.
+  - TP 3%, SL 0.75%, hold 48ч.
 
---------------------------------------------------------------------------------
 6. РЕКОМЕНДАЦИИ
 --------------------------------------------------------------------------------
 
@@ -2271,6 +2371,8 @@ backtest:
     pfd_optimizer/metrics.py         - метрики
     pfd_optimizer/walk_forward.py    - walk-forward и grid search
     pfd_optimizer/data_loader.py     - загрузка CSV
+    trading_strategy/indicators/price_flow_divergence/rsi14.h
+    trading_strategy/indicators/price_flow_divergence/regime_ema.h
 
 Конфиги:
     config.yaml          - полная сетка по ТЗ
@@ -2279,8 +2381,10 @@ backtest:
     config_regime.yaml   - вариант с фильтром волатильности, TP 1% / hold 4ч
     config_compromise.yaml - компромиссный вариант TP 1.5% / SL 0.5% / hold 24ч
     config_expectancy.yaml - сетка 6-24ч с objective=expectancy и риск-лимитами
-    C1_params.yaml       - текущий live C1 (2026-11-25)
-    config_expectancy_best.yaml - текущий live C1 (копия C1_params.yaml)
+    S1_rsi15_params.yaml - текущий live S1 + RSI + short-режим (2026-11-27)
+    C1_params.yaml       - предыдущий live C1 (2026-11-25)
+    config_expectancy_best.yaml - текущий live (копия S1_rsi15_params.yaml)
+    ../resources/regime_daily.csv - seed дневных баров для режима
 
 Диагностика:
     research_pfd.py      - directional accuracy по горизонтам и блокам

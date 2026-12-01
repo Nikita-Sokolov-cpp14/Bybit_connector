@@ -1,80 +1,93 @@
-# Current live copy of C1_params.yaml (adopted 2026-11-25).
-# PFD — C1 SHORT-ONLY (filtered variant)
+# Current live config S1 + RSI(14)<50 on 15m + short regime (adopted 2026-11-27).
+# Source: S1_rsi15_params.yaml. C++: settings.h, price_flow_divergence.
 #
-# This is the canonical C1 configuration: EMA180 + vol_ratio >= 0.7 + short-only.
+# PFD — S1 + RSI(14) < 50 на 15m (short-only)
 #
-# Entry filters:
-#   direction=short
-#       all long signals are removed; the strategy only opens short trades.
-#   trend_ema_span=180, trend_filter_mode=against
-#       for a short: enter only when price > EMA(180).
-#       (counter-trend entry: short bounces inside the down move)
-#   vol_window=180, vol_ratio_min=0.7
-#       enter only when sigPx / rolling_median(sigPx) >= 0.7.
+# Каноническая фиксация параметров варианта S1 с фильтром входов по RSI.
+# Базовая стратегия — S1 (research/out/wf_short_regime/S1.yaml).
 #
-# Signal core:
-#   interval=60s, W=180, sigma=2.0, pure order-flow momentum
-#   (pz_weight=0, intz_weight=1, signal_mode=momentum).
+# Отличие от S1: вход разрешён, только если RSI(14) на последнем ЗАКРЫТОМ
+# 15m-баре строго меньше 50. Выходы (TP/SL/48 ч) не меняются.
 #
-# Exit:
-#   TP=1.5%, SL=0.75%, max_hold=36h, fee=16 bps per side.
+# !!! ВНИМАНИЕ: штатный optimize() не читает блок entry_filter и молча его
+#     игнорирует, т.е. запуск этого файла через optimize() даст S1 БЕЗ
+#     фильтра. Прогон с фильтром: research/out/wf_short_regime/validate_s1_rsi.py
+#     (вариант "rsi<50 15m"). Полная спецификация фильтра и C++-референс:
+#     research/rsi/RSI_15M_FILTER.md
 #
-# Verified on data/BTCUSDT_short_new/aggregate_1s.csv:
-#   period        : 2026-10-24 .. 2026-11-24 (32 test days, 4 rolling folds)
-#   trades        : 40, all short (0 long)
-#   net PnL       : +17.74% (sum of fold means, not compounded)
-#   expectancy    : +0.444% per trade
-#   win rate      : 65.0%
-#   profit factor : 2.43
-#   max drawdown  : 2.43% combined / 1.61% median per fold
-#   time in pos   : 40.0% combined / 35.9% median per fold
+# Проверка на 9 ЧУЖИХ short-окнах (99 дней, окно отбора исключено), fee 16 bps:
+#   S1 без фильтра : 50 сделок,  +5.74%, PF 1.16, DD 8.02%, серия убытков 6
+#   S1 + RSI<50 15m: 43 сделки, +13.23%, PF 1.48, DD 6.95%, серия убытков 5
+#   при 5.5 bps    : +16.24% -> +22.26%
 #
-# Caveat: selected using test-window metrics. Honest walk-forward with
-# train-only re-selection gives roughly 3-6% over the same period.
-# Treat 17.7% as an upper bound until validated on a separate holdout.
+# Оговорка: прирост частично дают 3 «новые» сделки (+4.29%), открывшиеся
+# после освобождения слотов; выборка мала (43 сделки). RSI<50 на 5m, наоборот,
+# ухудшает S1 (+2.52%). Порог 50 не оптимизировался.
 
 params:
-  interval_sec: [60]
-  window_size: [180]
+  interval_sec: [300]
+  window_size: [60]
   sigma: [2.0]
   price_source: [vwap]
   signal_mode: [momentum]
   direction: [short]
-  pz_weight: [0.0]
+  pz_weight: [1.0]
   intz_weight: [1.0]
-  confirm_intervals: [0]
+  confirm_intervals: [1]
 
-  trend_ema_span: [180]
-  trend_filter_mode: [against]
+  trend_ema_span: [0]
+  trend_filter_mode: [aligned]
   trend_strength_min: [0.0]
 
   autocorr_window: [0]
   autocorr_mode: [follow]
   autocorr_threshold: [0.0]
 
-  vol_window: [180]
-  vol_ratio_min: [0.7]
-  vol_ratio_max: [1.0e9]
+  vol_window: [0]
+  vol_ratio_min: [0.0]
+  vol_ratio_max: [1000000000.0]
 
   vol24_max: [0.0]
   vol1h_max: [0.0]
   volspike_max: [0.0]
 
-  take_profit: [0.015]
+  take_profit: [0.03]
   stop_loss: [0.0075]
-  max_hold_sec: [129600]
+  max_hold_sec: [172800]
+
+# Документация фильтра. optimize() этот блок не читает.
+entry_filter:
+  enabled: true
+  indicator: rsi
+  timeframe: 15m
+  period: 14
+  smoothing: wilder_ewm_adjust_false   # рекурсия от первого delta, не SMA-seed
+  threshold: 50.0
+  comparison: "<"                      # строго меньше
+  apply_to: entries                    # открытые позиции не закрываются
+  bar_alignment: last_completed_bar_at_signal_ts
+  on_not_ready: block                  # NaN / прогрев -> вход запрещён
+  reference_script: research/out/wf_short_regime/validate_s1_rsi.py
 
 walk_forward:
-  n_folds: 4
+  n_folds: 2
   walk_forward_mode: rolling
   train_days: 20
   test_days: 8
   objective: expectancy
-  min_trades: 5
+  min_trades: 3
   min_profit_factor: 0.0
-  min_total_trades: 20
+  min_total_trades: 0
   max_gap_sec: 3600
 
 backtest:
   fee_bps: 16
   conservative_intrabar: true
+
+# C++ regime gate (not read by optimize()). Variant: ema_20_100_c3.
+regime_filter:
+  enabled: true
+  variant: ema_20_100_c3
+  trade_regime: short
+  seed_csv: ../resources/regime_daily.csv
+  warmup_days: 60

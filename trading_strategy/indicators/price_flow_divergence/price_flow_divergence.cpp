@@ -5,6 +5,9 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <ctime>
+#include <iostream>
+#include <stdexcept>
 #include <string_view>
 #include <vector>
 
@@ -48,7 +51,7 @@ intervalActive_(false),
 hasRolledInterval_(false),
 priceSeries_(settings::pfdWindowSize + 1),
 flowSeries_(settings::pfdWindowSize + 1),
-sigPxSeries_(settings::pfdVolWindowSize),
+sigPxSeries_(settings::pfdVolWindowSize > 0 ? settings::pfdVolWindowSize : 1),
 logRetSeries_(settings::pfdVol24WindowSize),
 retSum_(0.0),
 retSumSq_(0.0),
@@ -58,6 +61,14 @@ vol24Ok_(false),
 lastVolIntervalStart_(0),
 ema_(0.0),
 emaInitialized_(false),
+rsi15_(),
+regime_(),
+currentDayStart_(0),
+dayOpen_(0.0),
+dayHigh_(0.0),
+dayLow_(0.0),
+dayClose_(0.0),
+dayActive_(false),
 rawSignalSeries_(settings::pfdConfirmIntervals > 0 ? settings::pfdConfirmIntervals : 1),
 priceVwap_(0.0),
 tr_(0.0),
@@ -82,8 +93,62 @@ loger_("../log_files/price_flow_divergence.csv") {
     loger_.recordValue("std_flow");
     loger_.recordValue("vol_ratio");
     loger_.recordValue("vol24");
+    loger_.recordValue("rsi15");
+    loger_.recordValue("regime");
     loger_.recordValue("signal");
     loger_.endStr();
+
+    if (settings::regimeFilterEnabled) {
+        //! Текущий незавершённый день не должен влиять на режим сегодня:
+        //! строки с датой >= сегодняшней UTC-даты пропускаются.
+        std::string today;
+        const std::time_t now = std::time(nullptr);
+        if (const std::tm *utc = std::gmtime(&now)) {
+            char buffer[11] = {};
+            if (std::strftime(buffer, sizeof(buffer), "%Y-%m-%d", utc) > 0) {
+                today = buffer;
+            }
+        }
+
+        if (!regime_.loadCsv(settings::regimeSeedPath, today)) {
+            std::cerr << "FATAL: regime seed not found or unreadable: "
+                      << settings::regimeSeedPath << std::endl;
+            throw std::runtime_error("regime seed is required");
+        }
+        if (regime_.days() < 61) {
+            std::cerr << "FATAL: regime seed is too short: " << regime_.days()
+                      << " completed days, need at least 61" << std::endl;
+            throw std::runtime_error("regime seed is too short");
+        }
+
+        //! Если в seed есть строка за сегодня (partial из live-лога),
+        //! используем её как начало сегодняшнего дневного бара. В состояние
+        //! автомата она попадёт только после завершения дня.
+        double dayOpen = 0.0;
+        double dayHigh = 0.0;
+        double dayLow = 0.0;
+        double dayClose = 0.0;
+        if (!today.empty() &&
+                regime_.loadTodayRow(settings::regimeSeedPath, today,
+                        dayOpen, dayHigh, dayLow, dayClose)) {
+            const auto nowUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count();
+            const uint64_t nowMs = static_cast<uint64_t>(nowUs / 1000);
+            currentDayStart_ = (nowMs / 86400000ULL) * 86400000ULL;
+            dayOpen_ = dayOpen;
+            dayHigh_ = dayHigh;
+            dayLow_ = dayLow;
+            dayClose_ = dayClose;
+            dayActive_ = true;
+            std::cout << "regime: seeded partial day " << today
+                      << " open=" << dayOpen_ << " high=" << dayHigh_
+                      << " low=" << dayLow_ << " close=" << dayClose_ << std::endl;
+        } else {
+            std::cout << "regime: no partial row for today " << today
+                      << "; today's OHLC will start from the first live interval"
+                      << std::endl;
+        }
+    }
 }
 
 void PriceFlowDivergence::setPublicTrade(const PublicTrade &publicTrade) {
@@ -139,6 +204,17 @@ void PriceFlowDivergence::setPublicTrade(const PublicTrade &publicTrade) {
         second.priceVolume += trade.p * trade.v;
         second.volume += trade.v;
 
+        if (!second.hasPrice) {
+            second.high = trade.p;
+            second.low = trade.p;
+            second.first = trade.p;
+            second.hasPrice = true;
+        } else {
+            second.high = std::max(second.high, trade.p);
+            second.low = std::min(second.low, trade.p);
+        }
+        second.last = trade.p;
+
         const Side side = getTradeSide(trade);
         if (side == Side_Buy) {
             buyVolAccum_ += trade.v;
@@ -189,10 +265,35 @@ void PriceFlowDivergence::rollInterval() {
     const double totalVol = buyVolAccum_ + sellVolAccum_;
     const double flow = totalVol > 1e-12 ? (buyVolAccum_ - sellVolAccum_) / totalVol : 0.0;
 
+    double intervalOpen = priceVwap_;
+    double intervalHigh = priceVwap_;
+    double intervalLow = priceVwap_;
+    double intervalClose = priceVwap_;
+    if (!secondBars_.empty()) {
+        bool first = true;
+        for (const auto &[ts, second] : secondBars_) {
+            if (!second.hasPrice) {
+                continue;
+            }
+            if (first) {
+                intervalOpen = second.first;
+                first = false;
+            }
+            intervalHigh = std::max(intervalHigh, second.high);
+            intervalLow = std::min(intervalLow, second.low);
+        }
+        const auto &lastSecond = secondBars_.rbegin()->second;
+        if (lastSecond.hasPrice) {
+            intervalClose = lastSecond.last;
+        }
+    }
+
     priceSeries_.push_back(priceVwap_);
     flowSeries_.push_back(flow);
     updateRealizedVolatility();
     updateTrendEma();
+    updateDailyRegime(intervalOpen, intervalHigh, intervalLow, intervalClose);
+    updateRsi15(intervalClose);
 
     tr_ = 0.0;
     sigPx_ = 0.0;
@@ -409,6 +510,46 @@ bool PriceFlowDivergence::directionAllows(Side side) const {
     return true;
 }
 
+void PriceFlowDivergence::updateDailyRegime(double open, double high, double low, double close) {
+    if (!(close > 0.0)) {
+        return;
+    }
+    constexpr uint64_t dayMs = 86400ULL * 1000ULL;
+    const uint64_t dayStart = (currentIntervalStart_ / dayMs) * dayMs;
+
+    if (!dayActive_ || dayStart != currentDayStart_) {
+        if (dayActive_) {
+            regime_.onDailyBar(dayOpen_, dayHigh_, dayLow_, dayClose_);
+        }
+        currentDayStart_ = dayStart;
+        dayOpen_ = open;
+        dayHigh_ = high;
+        dayLow_ = low;
+        dayClose_ = close;
+        dayActive_ = true;
+        return;
+    }
+
+    dayHigh_ = std::max(dayHigh_, high);
+    dayLow_ = std::min(dayLow_, low);
+    dayClose_ = close;
+}
+
+void PriceFlowDivergence::updateRsi15(double close) {
+    if (!(close > 0.0) || settings::rsiTimeframeMs == 0) {
+        return;
+    }
+    const uint64_t stepMs = static_cast<uint64_t>(settings::pfdIntervalStep.count());
+    if (stepMs == 0) {
+        return;
+    }
+    //! 15m-бар закрывается, когда конец текущего интервала совпадает
+    //! с границей 15m. RSI кормим только закрытыми барами.
+    if ((currentIntervalStart_ + stepMs) % settings::rsiTimeframeMs == 0) {
+        rsi15_.onBarClose(close);
+    }
+}
+
 void PriceFlowDivergence::checkSignal() {
     Side rawSignal = Side_Unknown;
     if (std::isfinite(comb_)) {
@@ -455,6 +596,16 @@ void PriceFlowDivergence::checkSignal() {
         confirmedSignal = Side_Unknown;
     }
 
+    //! RSI(14) на последнем закрытом 15m-баре: вход только при RSI < threshold.
+    if (settings::rsiFilterEnabled && !rsi15_.allowsEntryBelow(settings::rsiEntryThreshold)) {
+        confirmedSignal = Side_Unknown;
+    }
+
+    //! Режим ema_20_100_c3: торгуем только когда активен short.
+    if (settings::regimeFilterEnabled && !regime_.isShort()) {
+        confirmedSignal = Side_Unknown;
+    }
+
     signal_.store(confirmedSignal);
     signalVersion_.fetch_add(1, std::memory_order_relaxed);
 }
@@ -490,6 +641,8 @@ void PriceFlowDivergence::logData() {
     loger_.recordValue(stdFlow_);
     loger_.recordValue(volRatio_);
     loger_.recordValue(vol24_);
+    loger_.recordValue(rsi15_.value());
+    loger_.recordValue(regime_.activeState());
     loger_.recordValue(static_cast<int>(signal_.load()));
     loger_.endStr();
 }
