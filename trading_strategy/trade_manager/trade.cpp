@@ -133,15 +133,16 @@ bool Trade::makeCloseMarketOrder(const Side &side, double qty) {
     return sendOrder(closeMarketOrder);
 }
 
-void Trade::calcSLTP(double price, const Side &side) {
+void Trade::calcSLTP(double price, const Side &side, double takeProfitCoef,
+        double stopLossCoef) {
     switch (side) {
         case Side_Buy:
-            takeProfitPrice = price + settings::coefTakeProfit * price;
-            stopLossPrice = price - settings::coefStopLoss * price;
+            takeProfitPrice = price + takeProfitCoef * price;
+            stopLossPrice = price - stopLossCoef * price;
             break;
         case Side_Sell:
-            takeProfitPrice = price - settings::coefTakeProfit * price;
-            stopLossPrice = price + settings::coefStopLoss * price;
+            takeProfitPrice = price - takeProfitCoef * price;
+            stopLossPrice = price + stopLossCoef * price;
             break;
         default:
             std::cout << "Trade::makeTrade: Unknown side" << std::endl;

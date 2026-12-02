@@ -42,17 +42,18 @@ bool equalsIgnoreCase(std::string_view lhs, std::string_view rhs) {
 //! Консервативный вариант: TP 1.5% / SL 0.5% / hold 24h.
 //! Параметры и источники сигнала соответствуют Python-research.
 
-PriceFlowDivergence::PriceFlowDivergence() :
+PriceFlowDivergence::PriceFlowDivergence(const PfdConfig &config) :
+config_(config),
 buyVolAccum_(0.0),
 sellVolAccum_(0.0),
 currentIntervalStart_(0),
 lastRolledIntervalStart_(0),
 intervalActive_(false),
 hasRolledInterval_(false),
-priceSeries_(settings::pfdWindowSize + 1),
-flowSeries_(settings::pfdWindowSize + 1),
-sigPxSeries_(settings::pfdVolWindowSize > 0 ? settings::pfdVolWindowSize : 1),
-logRetSeries_(settings::pfdVol24WindowSize),
+priceSeries_(config.windowSize + 1),
+flowSeries_(config.windowSize + 1),
+sigPxSeries_(config.volWindow > 0 ? config.volWindow : 1),
+logRetSeries_(config.vol24Window > 0 ? config.vol24Window : 1),
 retSum_(0.0),
 retSumSq_(0.0),
 lastPrice_(0.0),
@@ -61,7 +62,7 @@ vol24Ok_(false),
 lastVolIntervalStart_(0),
 ema_(0.0),
 emaInitialized_(false),
-rsi15_(),
+rsi15_(config.rsiPeriod),
 regime_(),
 currentDayStart_(0),
 dayOpen_(0.0),
@@ -69,7 +70,7 @@ dayHigh_(0.0),
 dayLow_(0.0),
 dayClose_(0.0),
 dayActive_(false),
-rawSignalSeries_(settings::pfdConfirmIntervals > 0 ? settings::pfdConfirmIntervals : 1),
+rawSignalSeries_(config.confirmIntervals > 0 ? config.confirmIntervals : 1),
 priceVwap_(0.0),
 tr_(0.0),
 sigPx_(0.0),
@@ -80,7 +81,7 @@ comb_(0.0),
 volRatio_(0.0),
 volOk_(false),
 signal_(Side_Unknown),
-loger_("../log_files/price_flow_divergence.csv") {
+loger_(config.logPath) {
     loger_.recordValue("ts");
     //! Имя колонки сохранено для совместимости decoder_PFD.py.
     //! Теперь здесь last-second VWAP, как в research, а не mid-price.
@@ -98,7 +99,7 @@ loger_("../log_files/price_flow_divergence.csv") {
     loger_.recordValue("signal");
     loger_.endStr();
 
-    if (settings::regimeFilterEnabled) {
+    if (config_.regimeGate != PfdRegimeGate::None) {
         //! Текущий незавершённый день не должен влиять на режим сегодня:
         //! строки с датой >= сегодняшней UTC-даты пропускаются.
         std::string today;
@@ -169,7 +170,7 @@ void PriceFlowDivergence::setPublicTrade(const PublicTrade &publicTrade) {
 
     std::lock_guard lock(aggregationMutex_);
 
-    const uint64_t intervalStep = static_cast<uint64_t>(settings::pfdIntervalStep.count());
+    const uint64_t intervalStep = static_cast<uint64_t>(static_cast<uint64_t>(config_.intervalSec) * 1000ULL);
     const uint64_t intervalStart = (publicTrade.ts / intervalStep) * intervalStep;
 
     if (intervalActive_ && intervalStart < currentIntervalStart_) {
@@ -230,7 +231,7 @@ void PriceFlowDivergence::advanceTime(uint64_t now) {
         return;
     }
 
-    const uint64_t intervalStep = static_cast<uint64_t>(settings::pfdIntervalStep.count());
+    const uint64_t intervalStep = static_cast<uint64_t>(static_cast<uint64_t>(config_.intervalSec) * 1000ULL);
     const uint64_t intervalStart = (now / intervalStep) * intervalStep;
     if (intervalStart > currentIntervalStart_) {
         rollInterval();
@@ -269,23 +270,21 @@ void PriceFlowDivergence::rollInterval() {
     double intervalHigh = priceVwap_;
     double intervalLow = priceVwap_;
     double intervalClose = priceVwap_;
-    if (!secondBars_.empty()) {
-        bool first = true;
-        for (const auto &[ts, second] : secondBars_) {
-            if (!second.hasPrice) {
-                continue;
-            }
-            if (first) {
-                intervalOpen = second.first;
-                first = false;
-            }
+    bool hasIntervalPrice = false;
+    for (const auto &[ts, second] : secondBars_) {
+        if (!second.hasPrice) {
+            continue;
+        }
+        if (!hasIntervalPrice) {
+            intervalOpen = second.first;
+            intervalHigh = second.high;
+            intervalLow = second.low;
+            hasIntervalPrice = true;
+        } else {
             intervalHigh = std::max(intervalHigh, second.high);
             intervalLow = std::min(intervalLow, second.low);
         }
-        const auto &lastSecond = secondBars_.rbegin()->second;
-        if (lastSecond.hasPrice) {
-            intervalClose = lastSecond.last;
-        }
+        intervalClose = second.last;
     }
 
     priceSeries_.push_back(priceVwap_);
@@ -309,7 +308,7 @@ void PriceFlowDivergence::rollInterval() {
         return;
     }
 
-    const size_t W = settings::pfdWindowSize;
+    const size_t W = config_.windowSize;
     const double sqrtW = std::sqrt(static_cast<double>(W));
 
     tr_ = priceSeries_.back() / priceSeries_.front() - 1.0;
@@ -335,7 +334,7 @@ void PriceFlowDivergence::rollInterval() {
 
     const bool pzOk = std::isfinite(sigPx_) && sigPx_ >= 1e-9;
     //! Как в research: stdFlow нужен только если intz реально входит в comb.
-    const bool intzOk = settings::pfdIntzWeight == 0.0 ||
+    const bool intzOk = config_.intzWeight == 0.0 ||
             (std::isfinite(stdFlow_) && stdFlow_ >= 1e-9);
     if (!pzOk || !intzOk) {
         checkSignal();
@@ -344,8 +343,8 @@ void PriceFlowDivergence::rollInterval() {
     }
 
     pz_ = tr_ / sigPx_;
-    intz_ = settings::pfdIntzWeight == 0.0 ? 0.0 : meanFlow * sqrtW / stdFlow_;
-    comb_ = settings::pfdPzWeight * pz_ - settings::pfdIntzWeight * intz_;
+    intz_ = config_.intzWeight == 0.0 ? 0.0 : meanFlow * sqrtW / stdFlow_;
+    comb_ = config_.pzWeight * pz_ - config_.intzWeight * intz_;
 
     checkSignal();
     logData();
@@ -377,7 +376,7 @@ void PriceFlowDivergence::calcPreviousStats(const boost::circular_buffer<double>
 }
 
 void PriceFlowDivergence::updateVolatilityRegime() {
-    if (settings::pfdVolWindowSize < 2) {
+    if (config_.volWindow < 2) {
         volOk_ = true;
         volRatio_ = 0.0;
         return;
@@ -404,8 +403,8 @@ void PriceFlowDivergence::updateVolatilityRegime() {
     if (median > 0.0) {
         volRatio_ = sigPx_ / median;
     }
-    volOk_ = median > 0.0 && volRatio_ >= settings::pfdVolRatioMin &&
-            volRatio_ <= settings::pfdVolRatioMax;
+    volOk_ = median > 0.0 && volRatio_ >= config_.volRatioMin &&
+            volRatio_ <= config_.volRatioMax;
 }
 
 void PriceFlowDivergence::updateRealizedVolatility() {
@@ -443,12 +442,11 @@ void PriceFlowDivergence::updateRealizedVolatility() {
     const size_t n = logRetSeries_.size();
     vol24_ = 0.0;
     vol24Ok_ = false;
-    if (n < settings::pfdVol24MinPeriods || n < 2) {
+    if (n < static_cast<size_t>(config_.vol24MinPeriods) || n < 2) {
         return;
     }
 
     //! sample std (ddof=1), затем annualized: sqrt(365*24*60).
-    const double mean = retSum_ / static_cast<double>(n);
     double variance = (retSumSq_ - retSum_ * retSum_ / static_cast<double>(n)) /
             static_cast<double>(n - 1);
     if (variance < 0.0) {
@@ -459,7 +457,7 @@ void PriceFlowDivergence::updateRealizedVolatility() {
 }
 
 void PriceFlowDivergence::updateTrendEma() {
-    if (settings::pfdTrendEmaSpan < 2) {
+    if (config_.trendEmaSpan < 2) {
         ema_ = 0.0;
         emaInitialized_ = false;
         return;
@@ -468,7 +466,7 @@ void PriceFlowDivergence::updateTrendEma() {
         return;
     }
     //! pandas ewm(span, adjust=False): alpha = 2/(span+1), первое значение = init.
-    const double alpha = 2.0 / (static_cast<double>(settings::pfdTrendEmaSpan) + 1.0);
+    const double alpha = 2.0 / (static_cast<double>(config_.trendEmaSpan) + 1.0);
     if (!emaInitialized_) {
         ema_ = priceVwap_;
         emaInitialized_ = true;
@@ -478,11 +476,11 @@ void PriceFlowDivergence::updateTrendEma() {
 }
 
 bool PriceFlowDivergence::trendAllows(Side side) const {
-    if (settings::pfdTrendEmaSpan < 2 || !emaInitialized_ || side == Side_Unknown) {
+    if (config_.trendEmaSpan < 2 || !emaInitialized_ || side == Side_Unknown) {
         return true;
     }
-    const double m = settings::pfdTrendStrengthMin;
-    if (settings::pfdTrendMode == settings::PfdTrendMode::Aligned) {
+    const double m = config_.trendStrengthMin;
+    if (config_.trendMode == PfdTrendMode::Aligned) {
         if (side == Side_Buy) {
             return priceVwap_ >= ema_ * (1.0 + m);
         }
@@ -499,12 +497,12 @@ bool PriceFlowDivergence::directionAllows(Side side) const {
     if (side == Side_Unknown) {
         return true;
     }
-    switch (settings::pfdDirection) {
-        case settings::PfdDirection::Both:
+    switch (config_.direction) {
+        case PfdDirection::Both:
             return true;
-        case settings::PfdDirection::Long:
+        case PfdDirection::Long:
             return side == Side_Buy;
-        case settings::PfdDirection::Short:
+        case PfdDirection::Short:
             return side == Side_Sell;
     }
     return true;
@@ -536,16 +534,16 @@ void PriceFlowDivergence::updateDailyRegime(double open, double high, double low
 }
 
 void PriceFlowDivergence::updateRsi15(double close) {
-    if (!(close > 0.0) || settings::rsiTimeframeMs == 0) {
+    if (!config_.rsiEnabled || !(close > 0.0) || config_.rsiTimeframeMs == 0) {
         return;
     }
-    const uint64_t stepMs = static_cast<uint64_t>(settings::pfdIntervalStep.count());
+    const uint64_t stepMs = static_cast<uint64_t>(static_cast<uint64_t>(config_.intervalSec) * 1000ULL);
     if (stepMs == 0) {
         return;
     }
     //! 15m-бар закрывается, когда конец текущего интервала совпадает
     //! с границей 15m. RSI кормим только закрытыми барами.
-    if ((currentIntervalStart_ + stepMs) % settings::rsiTimeframeMs == 0) {
+    if ((currentIntervalStart_ + stepMs) % config_.rsiTimeframeMs == 0) {
         rsi15_.onBarClose(close);
     }
 }
@@ -553,16 +551,16 @@ void PriceFlowDivergence::updateRsi15(double close) {
 void PriceFlowDivergence::checkSignal() {
     Side rawSignal = Side_Unknown;
     if (std::isfinite(comb_)) {
-        if (comb_ >= settings::pfdSigma) {
+        if (comb_ >= config_.sigma) {
             rawSignal = Side_Buy;
-        } else if (comb_ <= -settings::pfdSigma) {
+        } else if (comb_ <= -config_.sigma) {
             rawSignal = Side_Sell;
         }
     }
 
     Side confirmedSignal = rawSignal;
 
-    if (settings::pfdConfirmIntervals > 0) {
+    if (config_.confirmIntervals > 0) {
         if (rawSignalSeries_.size() < rawSignalSeries_.capacity()) {
             confirmedSignal = Side_Unknown;
         } else {
@@ -586,8 +584,8 @@ void PriceFlowDivergence::checkSignal() {
 
     //! Фильтр: запрет входов при vol24 > pfdVol24Max.
     //! До warmup (360 доходностей = 6ч) vol24Ok_ = false -> входы запрещены.
-    if (settings::pfdVol24Max > 0.0) {
-        if (!vol24Ok_ || !std::isfinite(vol24_) || vol24_ > settings::pfdVol24Max) {
+    if (config_.vol24Max > 0.0) {
+        if (!vol24Ok_ || !std::isfinite(vol24_) || vol24_ > config_.vol24Max) {
             confirmedSignal = Side_Unknown;
         }
     }
@@ -597,12 +595,14 @@ void PriceFlowDivergence::checkSignal() {
     }
 
     //! RSI(14) на последнем закрытом 15m-баре: вход только при RSI < threshold.
-    if (settings::rsiFilterEnabled && !rsi15_.allowsEntryBelow(settings::rsiEntryThreshold)) {
+    if (config_.rsiEnabled && !rsi15_.allowsEntryBelow(config_.rsiThreshold)) {
         confirmedSignal = Side_Unknown;
     }
 
-    //! Режим ema_20_100_c3: торгуем только когда активен short.
-    if (settings::regimeFilterEnabled && !regime_.isShort()) {
+    //! Режимная привязка конфигурации.
+    if (config_.regimeGate == PfdRegimeGate::Short && !regime_.isShort()) {
+        confirmedSignal = Side_Unknown;
+    } else if (config_.regimeGate == PfdRegimeGate::Flat && !regime_.isFlat()) {
         confirmedSignal = Side_Unknown;
     }
 

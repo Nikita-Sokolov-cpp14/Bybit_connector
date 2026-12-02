@@ -60,7 +60,8 @@ struct Trade {
     bool makeCloseLimitOrder(const double price, const Side &side, double qty);
     bool makeCloseMarketOrder(const Side &side, double qty);
 
-    void calcSLTP(double price, const Side &side);
+    void calcSLTP(double price, const Side &side, double takeProfitCoef,
+            double stopLossCoef);
 
     bool checkOrderStatus();
 

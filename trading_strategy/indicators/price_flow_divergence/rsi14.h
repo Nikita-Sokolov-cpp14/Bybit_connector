@@ -16,7 +16,7 @@
  */
 class Rsi14 {
 public:
-    static constexpr int kPeriod = 14;
+    explicit Rsi14(int period = 14) : period_(period > 0 ? period : 14) {}
 
     void onBarClose(double close) {
         if (!hasPrev_) {
@@ -35,14 +35,14 @@ public:
             avgGain_ = gain;
             avgLoss_ = loss;
         } else {
-            avgGain_ += (gain - avgGain_) / static_cast<double>(kPeriod);
-            avgLoss_ += (loss - avgLoss_) / static_cast<double>(kPeriod);
+            avgGain_ += (gain - avgGain_) / static_cast<double>(period_);
+            avgLoss_ += (loss - avgLoss_) / static_cast<double>(period_);
         }
         ++deltas_;
     }
 
     bool ready() const {
-        return deltas_ >= kPeriod;
+        return deltas_ >= period_;
     }
 
     double value() const {
@@ -64,5 +64,6 @@ private:
     double avgGain_ = 0.0;
     double avgLoss_ = 0.0;
     int deltas_ = 0;
+    int period_ = 14;
     bool hasPrev_ = false;
 };

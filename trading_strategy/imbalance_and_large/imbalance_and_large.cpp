@@ -22,6 +22,8 @@ currentMidPrice_(0.0),
 // signalTfi_(std::nullopt),
 // signalObi_(std::nullopt),
 signalTotal_(std::nullopt),
+shortPfd_(settings::S1_SHORT),
+flatPfd_(settings::F1T3_FLAT),
 // orderBookImbalance_(),
 // tradeFlowImbalance_(),
 loger_("../log_files/total_signals.csv") {
@@ -52,7 +54,8 @@ void ImbalanceAndLarge::setOrderbook(const OrderBook &orderbook) {
     //! передаём только часы для закрытия фиксированного UTC-интервала.
     const uint64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
-    priceFlowDivergence_.advanceTime(now);
+    shortPfd_.advanceTime(now);
+    flatPfd_.advanceTime(now);
 
     needCheckCurPrice_.store(true);
 
@@ -61,7 +64,8 @@ void ImbalanceAndLarge::setOrderbook(const OrderBook &orderbook) {
 
 void ImbalanceAndLarge::setPublicTradeData(const PublicTrade &publicTrade) {
     // tradeFlowImbalance_.setPublicTrade(publicTrade);
-    priceFlowDivergence_.setPublicTrade(publicTrade);
+    shortPfd_.setPublicTrade(publicTrade);
+    flatPfd_.setPublicTrade(publicTrade);
     //! TODO: После этой опреации у publicTrade больше нет данных.
     //! TODO: Нужно успеть обработать обновление сделок до прихода новых.
     // Предполагается, что onMarketUpdate работает меньше 1 мс. За это время новая
@@ -163,31 +167,36 @@ void ImbalanceAndLarge::onMarketUpdate() {
     //! PFD хранит последний сигнал до следующего пересчёта интервала.
     //! Без проверки версии onMarketUpdate() (20 мс) открывал бы сделку или
     //! продлевал её на каждом обновлении стакана.
-    const uint64_t signalVersion = priceFlowDivergence_.getSignalVersion();
-    if (signalVersion == lastSignalVersion_) {
+    const uint64_t shortVersion = shortPfd_.getSignalVersion();
+    const uint64_t flatVersion = flatPfd_.getSignalVersion();
+    if (shortVersion == lastShortSignalVersion_ &&
+            flatVersion == lastFlatSignalVersion_) {
         return;
     }
-    lastSignalVersion_ = signalVersion;
+    lastShortSignalVersion_ = shortVersion;
+    lastFlatSignalVersion_ = flatVersion;
 
-    // signalTfi_ = tradeFlowImbalance_.getSignal();
-    // signalObi_ = orderBookImbalance_.getSignal();
-    signalPfd_ = priceFlowDivergence_.getSignal();
+    //! Конфигурация выбирается по текущему дневному режиму.
+    const PfdConfig *activeConfig = nullptr;
+    signalPfd_.reset();
+    if (shortPfd_.isRegimeShort()) {
+        signalPfd_ = shortPfd_.getSignal();
+        activeConfig = &shortPfd_.config();
+    } else if (flatPfd_.isRegimeFlat()) {
+        signalPfd_ = flatPfd_.getSignal();
+        activeConfig = &flatPfd_.config();
+    }
 
     checkSignalTotal();
     // logData();
-    if (!signalTotal_.has_value()) {
+    if (!signalTotal_.has_value() || activeConfig == nullptr) {
         return;
     }
 
     if (signalTotal_.value() == Side_Buy) {
-        if (settings::shortOnly) {
-            //! Long trades are disabled for the current live variant.
-            signalTotal_ = std::nullopt;
-            return;
-        }
-        tradeManager_.makeTrade(currentBestAskPrice_, Side_Buy);
+        tradeManager_.makeTrade(currentBestAskPrice_, Side_Buy, *activeConfig);
     } else {
-        tradeManager_.makeTrade(currentBestBidPrice_, Side_Sell);
+        tradeManager_.makeTrade(currentBestBidPrice_, Side_Sell, *activeConfig);
     }
 
     // if (signalDisbalance_.has_value() && signalTrade_.has_value() &&

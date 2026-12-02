@@ -1,48 +1,54 @@
-# LIVE_VARIANT — текущий live: S1 + RSI(14)<50 + short-режим
+# LIVE_VARIANT — текущий live: S1 short + F1t3 flat
 
-Дата: 2026-11-27
-Статус: live-конфигурация из `S1_rsi15_params.yaml`; синхронизирована с C++.
+Дата: 2026-12-01
+Статус: две PFD-конфигурации, выбор по дневному режиму `ema_20_100_c3`.
+Синхронизировано с C++ (`PfdConfig` + два экземпляра `PriceFlowDivergence`).
 
-> Предыдущий live C1 (2026-11-25) заменён на S1 + RSI + short-режим.
-> История исследований — `PFD_REPORT.txt`.
+> История: C1 (2026-11-25) -> S1 short (2026-11-27) -> S1 short + F1t3 flat
+> (2026-12-01).
 
 ---
 
-## 0. Краткая карточка
+## 0. Конфигурации по режимам
+
+| Параметр | S1_SHORT | F1T3_FLAT |
+|---|---|---|
+| Режим | `short` | `flat` |
+| Направление | short | long |
+| Окно W | 60 | 360 |
+| Веса | pz=1, intz=1 | pz=0, intz=1 |
+| Порог sigma | 2.0 | 2.0 |
+| Confirm | 1 | 0 |
+| RSI | 15m, 14, `< 50` | нет |
+| Trend/vol | выкл. | выкл. |
+| TP / SL / hold | 3% / 0.75% / 48ч | 3% / 0.75% / 48ч |
+
+Общее:
 
 | Параметр | Значение |
 |---|---|
 | Инструмент | BTCUSDT linear (Bybit) |
-| Интервал сигнала | 300 секунд (5m, UTC-бакеты) |
-| Окно индикатора W | 60 интервалов = 5 часов |
-| Цена интервала | VWAP последней секунды |
-| Формула score | `comb = pz_weight*pz - intz_weight*intz` |
-| Веса | `pz_weight = 1`, `intz_weight = 1` → `comb = pz + intz` |
-| Порог входа | `sigma = 2.0` |
-| Подтверждение | `confirm_intervals = 1` |
-| Направление | **short only**, `shortOnly = true` |
-| Trend/vol_ratio | выключены |
-| RSI-фильтр | RSI(14) на 15m **строго < 50** |
-| Режим | `ema_20_100_c3`, торгуем только `short` |
-| Warmup режима | 60 дней (seed загружается при старте) |
-| Warmup RSI | 14 delta = 15 баров 15m (~3.75ч) |
+| Интервал | 300 секунд (5m, UTC) |
+| Цена | VWAP последней секунды |
+| Warmup режима | 60 дней (seed при старте) |
+| Warmup RSI | 15 баров 15m (~3.75ч) |
 | Seed режима | `resources/regime_daily.csv` |
-| Take profit | 3.0% |
-| Stop loss | 0.75% |
-| Максимальное удержание | 48 часов |
-| Trailing / inverse exit | нет |
 | Позиция | одна одновременно |
 | Плечо / объём | 50x / 0.01 BTC |
-| Издержки в research | 16 bps на сторону |
+| Издержки research | 16 bps/сторона |
 | Funding | не учитывается |
+
+В `long` и `rebound` режимах не торгуем.
 
 Файлы live-настроек:
 
-- `trading_strategy/settings.h`
+- `trading_strategy/settings.h` — `S1_SHORT`, `F1T3_FLAT`
+- `trading_strategy/indicators/price_flow_divergence/pfd_config.h`
 - `trading_strategy/indicators/price_flow_divergence/price_flow_divergence.{h,cpp}`
 - `trading_strategy/indicators/price_flow_divergence/rsi14.h`
 - `trading_strategy/indicators/price_flow_divergence/regime_ema.h`
-- `trading_strategy/trade_manager/trade_manager.cpp` — `shortOnly` guard
+- `trading_strategy/imbalance_and_large/imbalance_and_large.cpp` — выбор конфигурации
+- `trading_strategy/trade_manager/trade_manager.cpp` — direction/exits
 
 ---
 
@@ -75,7 +81,8 @@ comb <= -2.0  -> Sell
 ```
 
 Confirm=1: предыдущий сырой сигнал должен совпадать.
-`direction=short` + `shortOnly=true`: Buy отбрасывается, остаются только Sell.
+`direction=short`: Buy отбрасывается конфигурацией, остаются только Sell.
+(Глобального `shortOnly` больше нет — direction задаётся в PfdConfig.)
 
 ---
 
@@ -204,25 +211,49 @@ reb   = rebAtr > 2.0 or close > ema20
 S1 без фильтра 50 сделок +5.74%, S1+RSI 43 сделки +13.23%,
 PF 1.48, DD 6.95%.
 
+### 4.1. F1t3 (flat, long)
+
+Фиксированный F1t3: W360, pz=0/intz=1, confirm=0, long, TP3/SL0.75/48ч,
+без RSI, только `flat`.
+
+| Вариант | Сделок | Net | PF | DD | Серия | 10×45д mean | Плюсовых |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| F1 все режимы (TP5) | 224 | −15.57% | 0.911 | 30.53% | 15 | −1.61% | 3/10 |
+| F1 + flat (TP5) | 83 | +16.72% | 1.294 | 12.84% | 12 | +0.92% | 4/10 |
+| **F1t3 + flat (TP3)** | **86** | **+10.91%** | **1.190** | **12.84%** | **12** | **+0.78%** | **5/10** |
+
+По годам F1t3: 2025 +10.15% (57 сделок), 2026 +3.42% (16 сделок).
+F1 TP5: 2025 +20.66%, 2026 +1.62%. То есть F1t3 ровнее в 2026,
+F1 TP5 выше за 2 года.
+
+Совмещение S1 short + F1t3 flat: 138 сделок, сумма +22.77%, PF 1.243,
+DD 12.84%, 1 пересечение позиций (не точный портфельный расчет).
+С F1 TP5: +28.58%, PF1.307.
+
 ---
 
 ## 5. C++: что реализовано
 
-- `settings.h`: S1-параметры, `shortOnly=true`, RSI/regime флаги и seed path.
-- `Rsi14`: точная рекурсия RSI(14), seed от первого delta.
+- `PfdConfig` (`pfd_config.h`) — полный набор параметров одной конфигурации,
+  включая direction, RSI, regime gate, TP/SL/hold.
+- `settings.h`: два экземпляра — `S1_SHORT` и `F1T3_FLAT`.
+- `Rsi14`: точная рекурсия RSI(14), seed от первого delta, period из config.
 - `RegimeEma`: дневные EMA20/100, условия, автомат, warmup 60, seed CSV.
-- `PriceFlowDivergence`:
-  - 5m интервалы, W60;
+- `PriceFlowDivergence` принимает `PfdConfig`:
+  - свой W, веса, confirm, direction, RSI, regime gate;
   - RSI обновляется на закрытии 15m (каждый 3-й 5m бар);
-  - дневной OHLC агрегируется из 5m цен, режим обновляется на границе UTC-дня;
-  - в `checkSignal` вход блокируется, если RSI>=50 или режим не short.
-- `TradeManager::makeTrade`: при `shortOnly` отклоняет `Side_Buy`.
-- `ImbalanceAndLarge`: Buy-сигнал не открывает long.
+  - дневной OHLC агрегируется из цен сделок, режим — на границе UTC-дня;
+  - в `checkSignal` вход блокируется по direction/RSI/режиму.
+- `ImbalanceAndLarge` держит два индикатора (`shortPfd_`, `flatPfd_`):
+  - short-режим -> сигнал S1;
+  - flat-режим -> сигнал F1t3;
+  - long/rebound -> сигналов нет.
+- `TradeManager::makeTrade(price, side, config)`:
+  - проверяет direction конфигурации;
+  - берет TP/SL/hold из конфигурации.
 
-RSI и режим — **только входные фильтры**: при смене режима или RSI
-открытая позиция не закрывается, новые входы просто запрещены.
-
-Сборка `connector` проходит.
+RSI и режим — только входные фильтры: открытая позиция не закрывается
+при смене режима/RSI. Сборка `connector` проходит.
 
 ---
 

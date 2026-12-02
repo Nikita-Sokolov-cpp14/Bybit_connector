@@ -3,12 +3,17 @@
 Offline grid search + walk-forward for **Price-Flow Divergence (PFD)** on Bybit
 1-second aggregated data.
 
-Current live (since 2026-11-27): **S1 + RSI(14)<50 on 15m + short regime**.
-S1: 300s / W60 / sigma2.0 / `comb = pz + intz` / confirm1, short-only,
-TP3%/SL0.75%/hold48h. Entry also requires RSI(14) on the last completed 15m
-bar < 50 and the daily `ema_20_100_c3` regime = short. C++:
-`settings.h`, `PriceFlowDivergence`, `Rsi14`, `RegimeEma`. Live variant
-derivation: [`LIVE_VARIANT.md`](LIVE_VARIANT.md).
+Current live (since 2026-12-01): two PFD configs selected by the daily
+`ema_20_100_c3` regime:
+
+| Regime | Config | Direction | W | pz/intz | Confirm | RSI |
+|---|---|---|---:|---|---:|---|
+| short | S1 | short | 60 | 1 / 1 | 1 | 15m < 50 |
+| flat | F1t3 | long | 360 | 0 / 1 | 0 | no |
+
+Both: 300s, TP3%, SL0.75%, hold48h. No trades in long/rebound. C++ uses
+`PfdConfig`, two `PriceFlowDivergence` instances, and per-config
+direction/exits. Live variant derivation: [`LIVE_VARIANT.md`](LIVE_VARIANT.md).
 
 Fixed S1 on the 2-year file (805 days, fee 16 bps):
 
@@ -37,8 +42,8 @@ Short-only vs both/long with the same parameters:
 | 2 years, mean net / 45d | **-15.33%** | -22.90% | -19.28% |
 
 Short-only is clearly better, but still loses over two years. In C++ the
-master flag `settings::shortOnly = true` blocks Buy in
-`TradeManager::makeTrade` and `ImbalanceAndLarge`.
+per-config `PfdDirection` blocks the wrong side in
+`TradeManager::makeTrade`; the global `shortOnly` flag was removed.
 
 Model/specification without tuned values (formulas, signal rules, filters and
 the full parameter catalog): [`PFD_MODEL.md`](PFD_MODEL.md).
@@ -434,6 +439,25 @@ a defensive overlay, not extra alpha: it avoids the crash by not trading.
 **This was the live variant on 2026-11-20..11-25.** It was replaced by C1
 on 2026-11-25; C1 uses a different signal and has all vol gates off.
 Details of the volatility study: `PFD_REPORT.txt` 4.21-4.25.
+
+## F1 long-momentum in flat regime (2-year check, 2026-12-01)
+
+`F1_long_mom_300s_w360_s2_tp5_sl0.75`: 300s / W360 / sigma2 /
+`comb = -intz` / long-only / confirm0 / TP5% / SL0.75% / hold48h, no RSI,
+trade only in the daily `ema_20_100_c3` **flat** regime.
+
+| Variant | Trades | Net | PF | DD | Streak | 10x45d | Positive |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| F1 all regimes | 224 | -15.57% | 0.91 | 30.5% | 15 | -1.61% | 3/10 |
+| **F1 + flat** | **83** | **+16.72%** | **1.29** | **12.8%** | **12** | **+0.92%** | **4/10** |
+| F1 + non-flat | 142 | -33.36% | 0.72 | 40.5% | 15 | -2.53% | 2/10 |
+| **F1t3 + flat** | **86** | **+10.91%** | **1.19** | **12.8%** | **12** | **+0.78%** | **5/10** |
+
+By year: F1 2025 +20.66% (54 trades), 2026 +1.62% (16); F1t3 2025 +10.15%
+(57), 2026 **+3.42%** (16). F1t3 is better in 2026 and has more positive
+blocks, but F1 has higher total net/PF. The flat filter is essential in both.
+Combining with the live S1+RSI+short gives +28.58% (F1) or +22.77% (F1t3)
+over two years, with 1 overlapping position. C++ is unchanged; research only.
 
 ## How much history should parameter selection use? (2-year test, 2026-11-19)
 

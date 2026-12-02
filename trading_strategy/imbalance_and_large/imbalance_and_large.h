@@ -66,9 +66,12 @@ private:
     // std::optional<Side> signalObi_;
     std::optional<Side> signalPfd_;
     std::optional<Side> signalTotal_;
-    uint64_t lastSignalVersion_ = 0;
+    uint64_t lastShortSignalVersion_ = 0;
+    uint64_t lastFlatSignalVersion_ = 0;
 
-    PriceFlowDivergence priceFlowDivergence_;
+    //! Две PFD-конфигурации: S1 для short-режима и F1-TP3 для flat.
+    PriceFlowDivergence shortPfd_;
+    PriceFlowDivergence flatPfd_;
     // OrderBookImbalance orderBookImbalance_;
     // TradeFlowImbalance tradeFlowImbalance_;
 

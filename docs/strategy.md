@@ -1,0 +1,187 @@
+# Стратегия и сделки
+
+## 1. Конвейер данных
+
+```mermaid
+flowchart LR
+    A[publicTrade.BTCUSDT] -->|сделки| B[1-секундные бары<br/>price, buy/sell volume]
+    B -->|фиксированные UTC-интервалы 300 с| C[интервальный бар<br/>VWAP последней секунды + flow]
+    C --> D[PFD: pz, intz, comb]
+    D --> E[фильтры:<br/>confirm, trend, vol, direction, RSI, режим]
+    E --> F[Side Buy/Sell]
+```
+
+- `PriceFlowDivergence::setPublicTrade()` раскладывает сделки по 1-секундным
+  агрегатам текущего интервала.
+- `advanceTime(now)` закрывает интервал при переходе на следующую UTC-границу
+  (`intervalSec`), считает признаки и сигнал.
+- Цена интервала — VWAP последней секунды с сделками. Пустые интервалы не
+  создаются.
+- Пересчёт выполняется на каждом новом интервале; `signalVersion_` увеличивается,
+  чтобы стратегия не реагировала на одно и то же значение повторно.
+
+## 2. Индикатор Price-Flow Divergence
+
+Для окна `W = config.windowSize`:
+
+```
+flow  = (buyVol - sellVol) / (buyVol + sellVol)        # нормированный поток интервала
+price = VWAP последней секунды интервала
+
+tr    = price[i] / price[i-W] - 1
+sigPx = std(interval returns, ddof=1) * sqrt(W)
+intz  = mean(flow[i-W:i]) * sqrt(W) / std(flow[i-W:i])
+pz    = tr / sigPx
+
+comb  = pzWeight * pz - intzWeight * intz
+```
+
+Сигнал:
+
+```
+comb >= +sigma  -> Buy
+comb <= -sigma  -> Sell
+```
+
+Далее сигнал проходит фильтры (в порядке `checkSignal()`):
+
+1. **confirm** — последние `confirmIntervals` сырых сигналов должны совпадать;
+2. **trend** — EMA-фильтр (в текущих live-конфигурациях выключен);
+3. **vol** — отношение короткой/длинной волатильности (выключено);
+4. **vol24** — запрет входа при `vol24 > vol24Max` (в live `vol24Max = 0`);
+5. **direction** — конфигурация разрешает только long или только short;
+6. **RSI(14) 15m** — если включён, вход только при `RSI < rsiThreshold`;
+7. **regimeGate** — конфигурация активна только в своём дневном режиме.
+
+Если фильтр не пройден, сигнал становится `Side_Unknown`.
+
+## 3. RSI(14) и дневной режим
+
+**RSI** (`rsi14.h`) — RSI Уайлдера на закрытых 15-минутных барах:
+
+```
+avg_gain = avg_gain + (gain - avg_gain) / 14
+avg_loss = avg_loss + (loss - avg_loss) / 14
+RSI = 100 - 100 / (1 + avg_gain / avg_loss)
+```
+
+Первое delta задаёт seed; значение готово после 14 delta (15 баров). Текущий
+незакрытый бар не используется.
+
+**Режим ema_20_100_c3** (`regime_ema.h`) — по завершённым дневным UTC-барам:
+
+```
+ema20  = EMA(close, span=20)
+ema100 = EMA(close, span=100)
+slope  = (ema100[t] - ema100[t-10]) / close[t]
+ret20  = close[t] / close[t-20] - 1
+atr14  = mean(high - low, 14) / close[t]
+reb20  = close[t] / min(low[t-19..t]) - 1
+rebAtr = reb20 / atr14
+
+long  = close > ema100 and ema20 > ema100 and slope > 0 and ret20 > +0.04
+short = close < ema100 and ema20 < ema100 and slope < 0 and ret20 < -0.04
+reb   = rebAtr > 2.0 or close > ema20
+```
+
+Конечный автомат `flat/long/short/rebound` с `confirm=3`, `min_dwell=5`; `short`
+липкий, пока не появится `long` или `rebound`. Метка режима на день — состояние
+на закрытии предыдущего дня. Первые 60 дней — warmup (`flat`).
+
+Seed завершённых дней лежит в `resources/regime_daily.csv` и загружается при
+старте. Если файла нет или в нём меньше 61 завершённого дня, C++ завершает
+работу с ошибкой. Обновление: `python3 resources/update_regime_daily.py`.
+
+## 4. Live-конфигурации
+
+Обе конфигурации описаны в `trading_strategy/settings.h`; один экземпляр
+`PriceFlowDivergence` обслуживает одну конфигурацию.
+
+| Параметр | `S1_SHORT` | `F1T3_FLAT` |
+|---|---|---|
+| Режим (`regimeGate`) | `Short` | `Flat` |
+| Направление | `Short` | `Long` |
+| Интервал | 300 с | 300 с |
+| Окно `W` | 60 | 360 |
+| Веса | `pz=1`, `intz=1` | `pz=0`, `intz=1` |
+| `sigma` | 2.0 | 2.0 |
+| `confirm` | 1 | 0 |
+| RSI | 14, 15m, `< 50` | выключен |
+| Trend / vol / vol24 | выключены | выключены |
+| TP / SL / hold | 3% / 0.75% / 48 ч | 3% / 0.75% / 48 ч |
+| Лог | `pfd_s1_short.csv` | `pfd_f1t3_flat.csv` |
+
+Выбор в `ImbalanceAndLarge::onMarketUpdate()`:
+
+- режим `short` → сигнал `S1_SHORT`;
+- режим `flat` → сигнал `F1T3_FLAT`;
+- режимы `long` и `rebound` → входов нет.
+
+`TradeManager::makeTrade()` дополнительно проверяет `direction` конфигурации,
+поэтому, например, `Buy` для `S1_SHORT` отбрасывается.
+
+## 5. Жизненный цикл сделки
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> OpenLimit: makeTrade()
+    OpenLimit --> Open: Filled
+    OpenLimit --> OpenMarket: 5 c без исполнения
+    OpenMarket --> Open: Filled
+    OpenLimit --> Idle: Rejected/Cancelled
+    Open --> CloseLimit: TP / SL / timeout / inverse
+    CloseLimit --> Closed: Filled
+    CloseLimit --> CloseMarket: 5 c без исполнения
+    CloseMarket --> Closed: Filled
+    Closed --> Idle: finishTrade()
+```
+
+Детали:
+
+- **Вход.** Лимитный ордер по цене `CalcLimitPrice()`: сдвиг на
+  `spaceToLimitPrice` в сторону исполнения и округление к `priceTickSize`.
+  Если за `waitOpenLimitOrderTime` (5 с) ордер не исполнен — отмена и
+  рыночный фолбэк.
+- **Выход.** По TP/SL/таймауту сначала выставляется лимитный ордер; если он не
+  исполнился за `waitCloseLimitOrderTime` (5 с) — отмена и маркет.
+- **Частичные исполнения.** Учитываются `cumExecQty`, `leavesQty`,
+  `closePartiallyFilledQty`; остаток позиции добивается рынком.
+- **Повторные отмены.** Если подтверждение отмены не пришло, отмена повторяется
+  по таймауту.
+- **TP/SL** считаются от средней цены входа (`avgPrice`) в
+  `Trade::calcSLTP()`; проверяются по текущей средней цене стакана
+  (`checkCurrentPrice(midPrice)`).
+- **Таймаут удержания** — `tradeTimeOut` (48 ч). При повторном сигнале в ту же
+  сторону таймер удержания перезапускается.
+- **PnL** считается в `finishTrade()`: gross по `openPrice/closePrice` и
+  объёму, минус `entryFee + exitFee`; результат пишется в `trades.csv`.
+
+## 6. Параметры (`trading_strategy/settings.h`)
+
+| Параметр | Значение по умолчанию |
+|---|---|
+| `defaultQty` | 0.005 BTC |
+| `leverage` | 50 |
+| `coefTakeProfit` / `coefStopLoss` | 3% / 0.75% |
+| `tradeTimeOut` | 48 ч |
+| `spaceToLimitPrice` | 0.0001% от цены |
+| `priceTickSize` | 0.1 (BTCUSDT linear) |
+| `waitOpenLimitOrderTime` / `waitCloseLimitOrderTime` | 5 с |
+| `disbalanceDepthCalc` | 20 уровней |
+| `historyMidPriceSize` / `historyPublicTradeSize` | 50 |
+
+Параметры OBI/TFI в `settings.h` относятся к старым индикаторам; в текущей
+live-стратегии они не используются (код закомментирован).
+
+## 7. Ограничения стратегии
+
+- Одна открытая позиция; новый сигнал в ту же сторону лишь продлевает таймаут.
+- Противоположный сигнал не закрывает позицию (вызов `checkInverseSignal()`
+  закомментирован), выход — только TP/SL/таймаут.
+- Funding, проскальзывание сверх заложенного и частичные филлы по цене
+  моделируются упрощённо.
+- Режим и RSI — только входные фильтры: открытая позиция не закрывается при
+  смене режима.
+- Seed `regime_daily.csv` нужно обновлять перед каждым запуском, иначе режим
+  после простоя будет неверным.

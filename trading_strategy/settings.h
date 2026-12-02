@@ -2,6 +2,8 @@
 #include <iostream>
 #include <chrono>
 
+#include "trading_strategy/indicators/price_flow_divergence/pfd_config.h"
+
 namespace settings {
 
 //!< Глубина стакана для расчета дисбаланса.
@@ -65,93 +67,41 @@ static const std::chrono::milliseconds baseTime = std::chrono::milliseconds(900 
 static const double tradeFlowCountSigmaBuy = 0.65;
 static const double tradeFlowCountSigmaSell = -0.65;
 
-//! PFD (Price-Flow Divergence), comb = pz_weight*pz - intz_weight*intz.
-//! Текущий live S1 + RSI (2026-11-27):
-//!   interval=300s, W=60, sigma=2.0, confirm=1,
-//!   pz_weight=1.0, intz_weight=1.0 (comb = pz + intz),
-//!   direction=short, shortOnly=true, trend/vol off,
-//!   RSI 15m < 50, режим ema_20_100_c3 = short,
-//!   TP=3.0%, SL=0.75%, hold=48h.
-//!
-//! C++ синхронизирован с research: publicTrade.ts группируется в 1s-бары,
-//! цена интервала - VWAP последней доступной секунды, интервалы - фиксированные
-//! UTC-бакеты. Flow для intz исключает текущий интервал: flow[i-W:i].
+//! PFD-конфигурации. Один экземпляр PriceFlowDivergence на конфигурацию.
+//! Стратегия выбирает конфигурацию по текущему режиму ema_20_100_c3:
+//!   short -> S1_SHORT, flat -> F1T3_FLAT, иначе не торгуем.
 
-//! Шаг выборки индикатора.
-static const std::chrono::milliseconds pfdIntervalStep = std::chrono::milliseconds(300 * 1000);
-//! Число интервалов в окне W индикатора. 300 с * 60 = 5 часов.
-static const size_t pfdWindowSize = 60;
-//! Порог на comb (безразмерный комбо-сигнал).
-//! Buy: comb >= +pfdSigma; Sell: comb <= -pfdSigma.
-static const double pfdSigma = 2.0;
-
-//! Веса компонентов: comb = pfdPzWeight*pz - pfdIntzWeight*intz.
-//! S1: pz_weight=1.0, intz_weight=1.0 -> comb = pz + intz.
-static const double pfdPzWeight = 1.0;
-static const double pfdIntzWeight = 1.0;
-
-//! Число предыдущих интервалов, на которых должен подтвердиться тот же
-//! сырой сигнал. S1: confirm=1.
-static const size_t pfdConfirmIntervals = 1;
-
-//! Мастер-флаг: разрешены только шортовые сделки.
-//! true = любые Buy-входы блокируются на уровне торговой логики
-//! (дополнительно к pfdDirection=Short в индикаторе).
-static const bool shortOnly = true;
-
-//! Разрешённое направление входов.
-enum class PfdDirection : uint8_t {
-    Both = 0,
-    Long = 1,
-    Short = 2,
+//! S1: short flow fade + RSI(14)<50 on 15m.
+inline const PfdConfig S1_SHORT{
+    "S1_short",
+    "../log_files/pfd_s1_short.csv",
+    300, 60, 2.0,              // intervalSec, windowSize, sigma
+    1.0, 1.0, 1,               // pzWeight, intzWeight, confirmIntervals
+    PfdDirection::Short,
+    PfdTrendMode::Aligned, 0, 0.0,
+    0, 0.0, 1e9,               // volWindow, volRatioMin, volRatioMax
+    0.0, 288, 72,              // vol24Max, vol24Window, vol24MinPeriods
+    true, 14, 50.0, 900000,    // rsiEnabled, period, threshold, timeframeMs
+    PfdRegimeGate::Short,
+    0.03, 0.0075, 172800000,   // TP, SL, maxHoldMs (48h)
 };
-static constexpr PfdDirection pfdDirection = PfdDirection::Short;
 
-//! Trend-фильтр по EMA цены интервалов.
-//! Aligned: Buy выше EMA / Sell ниже EMA.
-//! Against: Buy ниже EMA / Sell выше EMA (counter-trend).
-enum class PfdTrendMode : uint8_t {
-    Aligned = 0,
-    Against = 1,
+//! Путь к seed дневных баров для режима.
+inline constexpr const char *regimeSeedPath = "../resources/regime_daily.csv";
+
+//! F1-TP3: long flow fade in flat regime, без RSI.
+inline const PfdConfig F1T3_FLAT{
+    "F1t3_flat",
+    "../log_files/pfd_f1t3_flat.csv",
+    300, 360, 2.0,
+    0.0, 1.0, 0,               // comb = -intz, confirm=0
+    PfdDirection::Long,
+    PfdTrendMode::Aligned, 0, 0.0,
+    0, 0.0, 1e9,
+    0.0, 288, 72,
+    false, 14, 50.0, 900000,
+    PfdRegimeGate::Flat,
+    0.03, 0.0075, 172800000,
 };
-//! S1: trend-фильтр выключен.
-static const size_t pfdTrendEmaSpan = 0;
-static constexpr PfdTrendMode pfdTrendMode = PfdTrendMode::Against;
-static const double pfdTrendStrengthMin = 0.0;
-
-//! Режимный фильтр волатильности: текущий sigPx должен быть в диапазоне
-//! [pfdVolRatioMin, pfdVolRatioMax] от rolling-медианы sigPx за
-//! pfdVolWindowSize интервалов. 0 = фильтр выключен.
-//! S1: vol_ratio filter выключен.
-static const size_t pfdVolWindowSize = 0;
-static const double pfdVolRatioMin = 0.0;
-static const double pfdVolRatioMax = 1e9;
-
-//! Фильтр реализованной волатильности за 24 часа (annualized).
-//! vol24 = std(log-returns интервалов, window=pfdVol24WindowSize, ddof=1)
-//!         * sqrt(365 * 24 * 60).
-//! Входы запрещены, если vol24 > pfdVol24Max. 0 = фильтр выключен.
-//! Warmup: нужно pfdVol24MinPeriods доходностей;
-//! до этого сигналы подавляются, как в Python research (NaN -> no entry).
-//! S1 interval=300s: 24h = 288 интервалов, warmup 6h = 72.
-static const size_t pfdVol24WindowSize = 288;
-static const size_t pfdVol24MinPeriods = 72;
-static const double pfdVol24Max = 0.0; // off
-
-//! --- RSI(14) на 15m: вход только при RSI < threshold ---------------------
-static const bool rsiFilterEnabled = true;
-static const size_t rsiPeriod = 14;
-static const double rsiEntryThreshold = 50.0;
-static const uint64_t rsiTimeframeMs = 900ULL * 1000ULL;
-
-//! --- Дневной режим ema_20_100_c3: торгуем только в short ----------------
-static const bool regimeFilterEnabled = true;
-//! CSV с завершёнными дневными барами: date,open,high,low,close.
-//! Нужен для прогрева 60 дней; без него live будет ждать 60 дней.
-static constexpr const char *regimeSeedPath = "../resources/regime_daily.csv";
-
-//! Warmup как в pandas research: pfdVolWindowSize значений sigPx, включая
-//! нули до заполнения W+1 цен. Первая rolling-медиана доступна через
-//! pfdVolWindowSize интервалов; до этого сигналы подавляются.
 
 } // namespace settings

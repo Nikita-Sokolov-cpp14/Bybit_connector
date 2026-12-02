@@ -12,6 +12,7 @@
 #include "data_structures/position.h"
 #include "loger/loger.h"
 #include "trade.h"
+#include "trading_strategy/indicators/price_flow_divergence/pfd_config.h"
 
 /**
  * @brief Снимок обновления ордера, который передаётся из IO-потока в поток стратегии.
@@ -51,7 +52,7 @@ public:
     void onOrderRequestResult(const OrderRequestResult &result);
     void setPosition(const PositionHFT &position);
 
-    void makeTrade(const double price, const Side &side);
+    void makeTrade(const double price, const Side &side, const PfdConfig &config);
 
     bool hasOpenBuyTrade() const;
     bool hasOpenSellTrade() const;
@@ -66,6 +67,10 @@ public:
     void checkCurrentPrice(const double price);
 
 private:
+    double takeProfitCoef_ = 0.0;
+    double stopLossCoef_ = 0.0;
+    std::chrono::milliseconds tradeTimeout_ {0};
+
     std::optional<Side> currentTradeSide_;
     Trade currentTrade_;
 

@@ -199,6 +199,10 @@ public:
         return active_ == Short;
     }
 
+    bool isFlat() const {
+        return active_ == Flat;
+    }
+
     int activeState() const {
         return active_;
     }

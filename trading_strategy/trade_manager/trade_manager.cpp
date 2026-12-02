@@ -134,7 +134,10 @@ inline double CalcLimitPrice(const double price, const Side &side) {
 
 } // namespace
 
-TradeManager::TradeManager(bool enableLogs) {
+TradeManager::TradeManager(bool enableLogs) :
+takeProfitCoef_(settings::coefTakeProfit),
+stopLossCoef_(settings::coefStopLoss),
+tradeTimeout_(settings::tradeTimeOut) {
     if (!enableLogs) {
         return;
     }
@@ -302,9 +305,13 @@ void TradeManager::onOrderRequestResult(const OrderRequestResult &result) {
 void TradeManager::setPosition(const PositionHFT &position) {
 }
 
-void TradeManager::makeTrade(const double price, const Side &side) {
-    if (settings::shortOnly && side == Side_Buy) {
-        std::cout << "TradeManager::makeTrade: long trades disabled (shortOnly)" << std::endl;
+void TradeManager::makeTrade(const double price, const Side &side, const PfdConfig &config) {
+    if (config.direction == PfdDirection::Short && side == Side_Buy) {
+        std::cout << "TradeManager::makeTrade: long disabled for " << config.name << std::endl;
+        return;
+    }
+    if (config.direction == PfdDirection::Long && side == Side_Sell) {
+        std::cout << "TradeManager::makeTrade: short disabled for " << config.name << std::endl;
         return;
     }
 
@@ -314,6 +321,10 @@ void TradeManager::makeTrade(const double price, const Side &side) {
         }
         return;
     }
+
+    takeProfitCoef_ = config.takeProfit;
+    stopLossCoef_ = config.stopLoss;
+    tradeTimeout_ = std::chrono::milliseconds(config.maxHoldMs);
 
     resetTradeState();
     currentTradeSide_ = std::nullopt;
@@ -407,7 +418,7 @@ void TradeManager::checkCurrentPrice(const double price) {
     const auto now = std::chrono::steady_clock::now();
 
     //! Сделка открыта, но превышено максимальное время удержания.
-    if (tradeIsOpen_ && (now - startTrade_ > settings::tradeTimeOut) && !isCloseInProgress()) {
+    if (tradeIsOpen_ && (now - startTrade_ > tradeTimeout_) && !isCloseInProgress()) {
         timeoutCount++;
         closeTrade(CloseReason_Timeout);
         return;
@@ -649,7 +660,7 @@ void TradeManager::enterTrade(const OrderEvent &order, bool byMarket) {
     waitCloseMarketOrder_ = false;
     waitCancelCloseLimitOrder_ = false;
 
-    currentTrade_.calcSLTP(openPrice, side);
+    currentTrade_.calcSLTP(openPrice, side, takeProfitCoef_, stopLossCoef_);
 }
 
 void TradeManager::sendOpenMarketFallback() {

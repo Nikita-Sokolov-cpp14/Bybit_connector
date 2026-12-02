@@ -2,6 +2,7 @@
 
 #include "data_structures/common_data.h"
 #include "data_structures/public_trade.h"
+#include "pfd_config.h"
 #include "regime_ema.h"
 #include "rsi14.h"
 
@@ -13,39 +14,28 @@
 #include "loger/loger.h"
 
 /**
- * @brief Дивергенция цены и потока: comb = pz - intz.
+ * @brief Дивергенция цены и потока.
  * @details
- *  - intz = t-статистика потока за W интервалов, исключая текущий:
- *           intz = mean(flow[i-W:i]) * sqrt(W) / std(flow[i-W:i]);
- *  - pz   = нормированный моментум цены за окно W:
- *           pz = (curPrice / price(t-W) - 1) / (std(ret) * sqrt(W));
- *  - comb = pz - intz.
- *  Моментум-интерпретация:
- *   comb >= +pfdSigma -> Buy; comb <= -pfdSigma -> Sell.
+ *  Один экземпляр обслуживает одну PfdConfig:
+ *  - intz = mean(flow[i-W:i]) * sqrt(W) / std(flow[i-W:i]);
+ *  - pz   = (price[i] / price[i-W] - 1) / (std(ret) * sqrt(W));
+ *  - comb = pzWeight * pz - intzWeight * intz.
+ *
+ *  Сигнал:
+ *   comb >= +sigma -> Buy; comb <= -sigma -> Sell.
+ *  Далее применяются confirm, trend/vol/vol24, RSI, direction и regime gate
+ *  из конфигурации.
  *
  *  Источники данных и агрегация соответствуют Python-research:
  *  - publicTrade.ts группирует сделки в 1-секундные бары;
  *  - цена интервала - VWAP последней доступной секунды;
- *  - интервалы - фиксированные UTC-бакеты pfdIntervalStep;
+ *  - интервалы - фиксированные UTC-бакеты intervalSec;
  *  - пустые интервалы не создаются;
  *  - sigPxSeries включает нулевые warmup-значения, как pandas rolling.
- *
- *  Дополнительно (параметры в settings.h):
- *  - pfdConfirmIntervals: сигнал подтверждается, если предыдущие N сырых
- *    сигналов были того же знака. Для N=1 это значит, что текущий и
- *    предыдущий интервалы дали одинаковый Buy/Sell.
- *  - pfdVolWindowSize / pfdVolRatioMin/Max: режимный фильтр волатильности.
- *    Торгуем только если текущий sigPx находится в заданном диапазоне
- *    относительно rolling-медианы sigPx за pfdVolWindowSize интервалов.
- *    Пока окно не заполнено, сигналы подавляются (warmup).
- *  - pfdVol24Max: входной фильтр реализованной волатильности за 24ч.
- *    vol24 = std(log-returns 60s интервалов за 1440 интервалов, ddof=1)
- *    * sqrt(365*24*60). При vol24 > порога новые входы запрещены.
- *    До заполнения 360 доходностей (6ч) сигналы подавляются.
  */
 class PriceFlowDivergence {
 public:
-    PriceFlowDivergence();
+    explicit PriceFlowDivergence(const PfdConfig &config);
 
     void setPublicTrade(const PublicTrade &publicTrade);
 
@@ -65,7 +55,14 @@ public:
      */
     uint64_t getSignalVersion() const;
 
+    const PfdConfig &config() const { return config_; }
+    int activeRegime() const { return regime_.activeState(); }
+    bool isRegimeShort() const { return regime_.isShort(); }
+    bool isRegimeFlat() const { return regime_.isFlat(); }
+
 private:
+    PfdConfig config_;
+
     struct SecondAggregate {
         double priceVolume = 0.0;
         double volume = 0.0;
