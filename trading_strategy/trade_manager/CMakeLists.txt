@@ -7,6 +7,8 @@ add_library(trade_manager
 
 target_link_libraries(trade_manager PRIVATE
     data_structures
+    config_reader
+    loger
 )
 
 target_include_directories(trade_manager PUBLIC

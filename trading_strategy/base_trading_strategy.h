@@ -5,6 +5,7 @@
 #include "data_structures/order_request.h"
 #include "data_structures/order.h"
 #include "data_structures/position.h"
+#include "config_reader/config_reader.h"
 #include "trade_manager/trade_manager.h"
 
 #include <condition_variable>
@@ -14,8 +15,8 @@
 
 class BaseTradingStrategy {
 public:
-    explicit BaseTradingStrategy(bool enableTradeLogs = true) :
-    tradeManager_(enableTradeLogs) {
+    explicit BaseTradingStrategy(const SymbolConfig &config, bool enableTradeLogs = true) :
+    tradeManager_(config, enableTradeLogs) {
     }
 
     virtual ~BaseTradingStrategy();

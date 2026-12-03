@@ -24,6 +24,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_subdirectory(${HFT_ROOT}/p999_latency ${CMAKE_BINARY_DIR}/p999_latency)
     add_subdirectory(${HFT_ROOT}/websocket_client ${CMAKE_BINARY_DIR}/websocket_client)
     add_subdirectory(${HFT_ROOT}/utils ${CMAKE_BINARY_DIR}/utils)
+    add_subdirectory(${HFT_ROOT}/config_reader ${CMAKE_BINARY_DIR}/config_reader)
     add_subdirectory(${HFT_ROOT}/trading_strategy ${CMAKE_BINARY_DIR}/trading_strategy)
     add_subdirectory(${HFT_ROOT}/connection_manager ${CMAKE_BINARY_DIR}/connection_manager)
 
@@ -34,6 +35,9 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         target_compile_definitions(utils PRIVATE
             HFT_AUTH_CONFIG_PATH="${HFT_ROOT}/resources/auth.ini"
             HFT_CONNECTION_CONFIG_PATH="${HFT_ROOT}/resources/connection.ini"
+        )
+        target_compile_definitions(config_reader PRIVATE
+            HFT_APP_CONFIG_PATH="${HFT_ROOT}/resources/app.ini"
         )
         set(HFT_AGGREGATED_1S_PATH_DEF "${HFT_ROOT}/log_files/aggregated_1s.csv")
     endif()
@@ -51,6 +55,7 @@ target_link_libraries(aggregate_public_trades PRIVATE
     websocket_client
     json_parser
     utils
+    config_reader
     loger
 )
 

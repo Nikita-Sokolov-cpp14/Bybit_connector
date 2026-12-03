@@ -12,6 +12,7 @@ target_link_libraries(trading_strategy PRIVATE
     data_structures
     trade_manager
     indicators
+    config_reader
 )
 
 target_include_directories(trading_strategy PUBLIC

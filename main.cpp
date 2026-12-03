@@ -1,6 +1,7 @@
 #include <iostream>
 
 #include "connection_manager/connection_manager.h"
+#include "config_reader/config_reader.h"
 #include "p999_latency/check_latency.h"
 #include "check_parsing/check_parsing.h"
 #include "trading_strategy/imbalance_and_large/imbalance_and_large.h"
@@ -23,8 +24,12 @@ int main() {
     try {
         std::cout << "start" << std::endl;
 
-        ImbalanceAndLarge strategy;
-        ConnectionManager connectionManager;
+        const TradingConfig config = readTradingConfig();
+        std::cout << "Trading symbol: " << config.symbol.symbol
+                  << " (config: " << config.symbol.configPath << ")" << std::endl;
+
+        ImbalanceAndLarge strategy(config.symbol);
+        ConnectionManager connectionManager(config.symbol);
         connectionManager.subscribeStrategy(&strategy);
 
         connectionManager.connect();

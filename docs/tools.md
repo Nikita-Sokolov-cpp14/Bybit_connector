@@ -16,8 +16,9 @@ JSON-сообщения и функции `checkLatency()` / `checkParsing()`, �
 
 ## 2. aggregate_public_trades
 
-Собирает `publicTrade.BTCUSDT` и пишет 1-секундные бары в
-`../log_files/aggregated_1s.csv` (относительно рабочей директории).
+Собирает `publicTrade.<SYMBOL>` (пара из `resources/app.ini`) и пишет
+1-секундные бары в `../log_files/<SYMBOL>/aggregated_1s.csv`
+(относительно рабочей директории).
 
 ```bash
 cd build
@@ -166,7 +167,7 @@ python3 run_optimization.py --help
 Синхронизация C++ и research:
 
 - формулы PFD, RSI и режима должны совпадать с Python-эталонами;
-- изменения параметров переносятся в `trading_strategy/settings.h`
-  (`S1_SHORT`, `F1T3_FLAT`);
+- изменения параметров переносятся в `resources/symbols/<SYMBOL>.ini`
+  (`PFD_S1_SHORT`, `PFD_F1T3_FLAT`);
 - после изменения индикатора имеет смысл прогнать `decoder_PFD.py` на новом
   логе и сверить `signal`/`comb` с Python.

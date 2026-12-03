@@ -2,9 +2,17 @@
 
 #include <chrono>
 #include <cmath>
-#include "settings.h"
 
 namespace {
+
+//! Параметры неактивного OBI. При включении индикатора их следует вынести
+//! в SymbolConfig, как сделано для PFD.
+constexpr size_t disbalanceDepthCalc = 20;
+constexpr size_t agregateCountObi = 50;
+constexpr size_t averrageAgrCount = 7200;
+constexpr size_t obiAgrWindowSizePrev = 2700;
+constexpr double countSigmaBuy = 1.2;
+constexpr double countSigmaSell = -1.2;
 
 const size_t nEff = 25;
 const double alpha = 2.0 / (nEff + 1.0);
@@ -18,7 +26,7 @@ const double alphaSigma = 2.0 / (nEffSigma + 1.0);
 const size_t nEffMean = 1200;
 const double alphaMean = 2.0 / (nEffMean + 1.0);
 
-const size_t nStd = 2 * settings::obiAgrWindowSizePrev;
+const size_t nStd = 2 * obiAgrWindowSizePrev;
 
 const double minSigma = 0.05;
 const double maxSigma = 1.2;
@@ -28,7 +36,7 @@ static const double minShift = 0.05;
 } // namespace
 
 OrderBookImbalance::OrderBookImbalance() :
-aggObiStorage_(settings::averrageAgrCount),
+aggObiStorage_(averrageAgrCount),
 disbalanceAverage_(0.0),
 signal_(Side_Unknown),
 indexAgregateData_(0),
@@ -62,7 +70,7 @@ void OrderBookImbalance::setOrderbook(const OrderBook &orderbook) {
     emaObi_ = dwObi_ * alpha + emaObiPrev_ * (1.0 - alpha);
     emaObiPrev_ = emaObi_;
 
-    if (indexAgregateData_ == (settings::agregateCountObi - 1)) {
+    if (indexAgregateData_ == (agregateCountObi - 1)) {
         aggObiStorage_.push_back(emaObi_);
         indexAgregateData_ = 0;
     } else {
@@ -77,7 +85,7 @@ void OrderBookImbalance::setOrderbook(const OrderBook &orderbook) {
     //     return;
     // }
 
-    if (aggObiStorage_.size() < settings::obiAgrWindowSizePrev) {
+    if (aggObiStorage_.size() < obiAgrWindowSizePrev) {
         signal_.store(Side_Unknown);
         return;
     }
@@ -85,16 +93,16 @@ void OrderBookImbalance::setOrderbook(const OrderBook &orderbook) {
     emaRecent_ = aggObiStorage_.back() * alphaFast + emaRecentT_1_ * (1.0 - alphaFast);
     emaRecentT_1_ = emaRecent_;
 
-    auto beginIt = aggObiStorage_.end() - settings::obiAgrWindowSizePrev;
+    auto beginIt = aggObiStorage_.end() - obiAgrWindowSizePrev;
     auto endIt = aggObiStorage_.end();
-    smaPrev_ = std::accumulate(beginIt, endIt, 0.0) / settings::obiAgrWindowSizePrev;
+    smaPrev_ = std::accumulate(beginIt, endIt, 0.0) / obiAgrWindowSizePrev;
 
     midPrice_ = (orderbook.asks.begin()->first + orderbook.bids.begin()->first) / 2.0;
 
     // getSKO();
     updateSigmaEMA();
 
-    if (aggObiStorage_.size() < nEffSigma + settings::obiAgrWindowSizePrev) {
+    if (aggObiStorage_.size() < nEffSigma + obiAgrWindowSizePrev) {
         signal_.store(Side_Unknown);
         return;
     }
@@ -115,8 +123,8 @@ double OrderBookImbalance::calcDisbalance(const OrderBook &orderbook) {
     double sumVolAsks = 0;
     double sumVolBids = 0;
 
-    const size_t depthAsks = std::min(settings::disbalanceDepthCalc, orderbook.asks.size());
-    const size_t depthBids = std::min(settings::disbalanceDepthCalc, orderbook.bids.size());
+    const size_t depthAsks = std::min(disbalanceDepthCalc, orderbook.asks.size());
+    const size_t depthBids = std::min(disbalanceDepthCalc, orderbook.bids.size());
 
     const double bestAsk = orderbook.asks.begin()->first;
     const double bestBid = orderbook.bids.begin()->first;
@@ -148,9 +156,9 @@ void OrderBookImbalance::checkSignal() {
 
     double zNormal = (emaRecent_ - smaPrev_) / sigma_;
 
-    if (zNormal >= settings::countSigmaBuy) {
+    if (zNormal >= countSigmaBuy) {
         signal_.store(Side_Buy);
-    } else if (zNormal <= settings::countSigmaSell) {
+    } else if (zNormal <= countSigmaSell) {
         signal_.store(Side_Sell);
     } else {
         signal_.store(Side_Unknown);

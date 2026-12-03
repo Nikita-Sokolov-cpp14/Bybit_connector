@@ -1,13 +1,14 @@
 #include "connection_manager.h"
 #include "trading_strategy/base_trading_strategy.h"
 
-ConnectionManager::ConnectionManager() :
+ConnectionManager::ConnectionManager(const SymbolConfig &config) :
+config_(config),
 authConfig_(readAuthConfig()),
 connectionConfig_(readConnectionConfig()),
 sslCtx_(createSSLContext()),
 messages_(&positionHFT_, &executionFast_, &orderHFT_, &walletHFT_),
 publicDataHandler_(std::make_shared<PublicDataHandler>(publicIoc_, sslCtx_, &orderBook_,
-        &statusMessage_, &publicTrade_, "bybit-HFT-client")),
+        &statusMessage_, &publicTrade_, config.symbol, "bybit-HFT-client")),
 privateDataHandler_(std::make_shared<PrivateDataHandler>(privateIoc_, sslCtx_, authConfig_.apiKey,
         authConfig_.apiSecret, messages_, "Bybit-PrivateData/1.0")),
 orderSender_(std::make_shared<OrderSender>(orderSenderIoc_, sslCtx_, authConfig_.apiKey,
@@ -90,8 +91,9 @@ void ConnectionManager::reconnectOrderSender() {
 }
 
 void ConnectionManager::reconnectPublicHandler() {
-    std::shared_ptr<PublicDataHandler> newPublicHandler = std::make_shared<PublicDataHandler>(
-            publicIoc_, sslCtx_, &orderBook_, &statusMessage_, &publicTrade_, "bybit-HFT-client");
+    std::shared_ptr<PublicDataHandler> newPublicHandler =
+            std::make_shared<PublicDataHandler>(publicIoc_, sslCtx_, &orderBook_, &statusMessage_,
+                    &publicTrade_, config_.symbol, "bybit-HFT-client");
 
     publicDataHandler_ = std::move(newPublicHandler);
     setPublicReconnectCallback();
@@ -257,9 +259,8 @@ void ConnectionManager::setStrategyOrderSender() {
         return;
     }
 
-    strategy->setOrderSender([this](const OrderRequest &orderRequest) {
-        return placeOrder(orderRequest);
-    });
+    strategy->setOrderSender(
+            [this](const OrderRequest &orderRequest) { return placeOrder(orderRequest); });
 }
 
 void ConnectionManager::setOrderSenderResultCallback() {

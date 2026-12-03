@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 /**
  * @brief Направление, разрешённое конфигурацией.
@@ -35,8 +36,8 @@ enum class PfdRegimeGate : uint8_t {
  * Стратегия выбирает конфигурацию по текущему режиму ema_20_100_c3.
  */
 struct PfdConfig {
-    const char *name;
-    const char *logPath;
+    std::string name;
+    std::string logPath;
 
     int intervalSec;
     int windowSize;

@@ -10,9 +10,10 @@
 
 #include "data_structures/order_request.h"
 #include "data_structures/order.h"
+#include "config_reader/config_reader.h"
 
 struct Trade {
-    Trade();
+    explicit Trade(const InstrumentConfig &instrument);
 
     static const uint64_t multiplier = 10;
 
@@ -60,8 +61,7 @@ struct Trade {
     bool makeCloseLimitOrder(const double price, const Side &side, double qty);
     bool makeCloseMarketOrder(const Side &side, double qty);
 
-    void calcSLTP(double price, const Side &side, double takeProfitCoef,
-            double stopLossCoef);
+    void calcSLTP(double price, const Side &side, double takeProfitCoef, double stopLossCoef);
 
     bool checkOrderStatus();
 

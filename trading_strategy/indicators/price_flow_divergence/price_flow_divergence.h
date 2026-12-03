@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <string>
 #include <boost/circular_buffer.hpp>
 #include "loger/loger.h"
 
@@ -35,7 +36,7 @@
  */
 class PriceFlowDivergence {
 public:
-    explicit PriceFlowDivergence(const PfdConfig &config);
+    PriceFlowDivergence(const PfdConfig &config, std::string regimeDataPath);
 
     void setPublicTrade(const PublicTrade &publicTrade);
 
@@ -55,13 +56,22 @@ public:
      */
     uint64_t getSignalVersion() const;
 
-    const PfdConfig &config() const { return config_; }
-    int activeRegime() const { return regime_.activeState(); }
-    bool isRegimeShort() const { return regime_.isShort(); }
-    bool isRegimeFlat() const { return regime_.isFlat(); }
+    const PfdConfig &config() const {
+        return config_;
+    }
+    int activeRegime() const {
+        return regime_.activeState();
+    }
+    bool isRegimeShort() const {
+        return regime_.isShort();
+    }
+    bool isRegimeFlat() const {
+        return regime_.isFlat();
+    }
 
 private:
     PfdConfig config_;
+    std::string regimeDataPath_;
 
     struct SecondAggregate {
         double priceVolume = 0.0;

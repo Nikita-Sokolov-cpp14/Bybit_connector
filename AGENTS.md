@@ -43,7 +43,7 @@ INI files in `resources/` — paths hardcoded in `limits/limits.h` as `../resour
 
 - `limits/limits.h` is **header-only** — include it directly (no library target).
 - `data_structures/common_data.h` defines foundational enums (`Side`, `Category`, `OrderType`).
-- `trading_strategy/settings.h` contains all tunable parameters (depths, sigmas, timeouts, leverage=50).
+- Per-symbol tunables live in `resources/symbols/<SYMBOL>.ini`, loaded by `config_reader/`. Global paths and the active symbol are in `resources/app.ini`.
 - Config paths **must** resolve relative to the working directory at runtime — run from `build/` or adjust.
 - `experiment/` is a **separate standalone CMake project** (same name `connector`, own `CMakeLists.txt` + `main.cpp`).
 - `log_files/` holds CSV output (`total_signals.csv`, `imbalance.csv`, `trade_flow.csv`) and dated subdirectories. Gitignored.

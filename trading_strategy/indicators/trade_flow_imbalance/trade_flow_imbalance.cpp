@@ -1,5 +1,4 @@
 #include "trade_flow_imbalance.h"
-#include "settings.h"
 
 #include <chrono>
 #include <iostream>
@@ -7,12 +6,19 @@
 
 namespace {
 
+//! Параметры неактивного TFI. При включении индикатора их следует вынести
+//! в SymbolConfig, как сделано для PFD.
+constexpr auto shortTime = std::chrono::milliseconds(180 * 1000);
+constexpr auto baseTime = std::chrono::milliseconds(900 * 1000);
+constexpr double tradeFlowCountSigmaBuy = 0.65;
+constexpr double tradeFlowCountSigmaSell = -0.65;
+
 // шаг выборки, мс
 const size_t step = 1000;
-const size_t countIntervals = settings::baseTime.count() / step;
+const size_t countIntervals = baseTime.count() / step;
 
 const size_t shortStep = 5000; // 5 секунд
-const size_t shortIntervals = settings::shortTime.count() / shortStep;
+const size_t shortIntervals = shortTime.count() / shortStep;
 
 const double minSigma = 0.15;
 const double maxSigma = 1.5;
@@ -108,7 +114,7 @@ void TradeFlowImbalance::checkActualityTime() {
             std::chrono::system_clock::now().time_since_epoch());
 
     for (auto it = shortWindow_.begin(); it != shortWindow_.end();) {
-        if ((*it).T < (now - settings::shortTime).count()) {
+        if ((*it).T < (now - shortTime).count()) {
             it = shortWindow_.erase(it);
         } else {
             ++it;
@@ -116,7 +122,7 @@ void TradeFlowImbalance::checkActualityTime() {
     }
 
     for (auto it = baseWindow_.begin(); it != baseWindow_.end();) {
-        if ((*it).T < (now - settings::baseTime).count()) {
+        if ((*it).T < (now - baseTime).count()) {
             it = baseWindow_.erase(it);
         } else {
             ++it;
@@ -134,7 +140,7 @@ void TradeFlowImbalance::calculateShort() {
     std::array<double, shortIntervals> sumVolSell {};
 
     for (const auto &trade : shortWindow_) {
-        int index = (trade.T - (now - settings::shortTime.count())) / shortStep;
+        int index = (trade.T - (now - shortTime.count())) / shortStep;
         if (index >= 0 && index < shortIntervals) {
             if (isBuy(trade)) {
                 sumVolBuy[index] += trade.v;
@@ -151,7 +157,8 @@ void TradeFlowImbalance::calculateShort() {
 
     double avgNetFlow = 0.0;
     if (!shortIntervalData.empty()) {
-        double sumNetFlow = std::accumulate(shortIntervalData.begin(), shortIntervalData.end(), 0.0);
+        double sumNetFlow =
+                std::accumulate(shortIntervalData.begin(), shortIntervalData.end(), 0.0);
         avgNetFlow = sumNetFlow / shortIntervalData.size();
     }
 
@@ -171,7 +178,7 @@ void TradeFlowImbalance::calculateBase() {
     sumVolSell_.resize(countIntervals, 0.0);
 
     for (const auto &trade : baseWindow_) {
-        int index = (trade.T - (now - settings::baseTime.count())) / step;
+        int index = (trade.T - (now - baseTime.count())) / step;
         if (index >= 0 && index < countIntervals) {
             if (isBuy(trade)) {
                 sumVolBuy_[index] += trade.v;
@@ -212,9 +219,9 @@ void TradeFlowImbalance::checkSignal() {
 
     zScore_ = (netFlowShort_ - mu_) / sigma_;
 
-    if (zScore_ >= settings::tradeFlowCountSigmaBuy) {
+    if (zScore_ >= tradeFlowCountSigmaBuy) {
         signal_.store(Side_Buy);
-    } else if (zScore_ <= settings::tradeFlowCountSigmaSell) {
+    } else if (zScore_ <= tradeFlowCountSigmaSell) {
         signal_.store(Side_Sell);
     } else {
         signal_.store(Side_Unknown);

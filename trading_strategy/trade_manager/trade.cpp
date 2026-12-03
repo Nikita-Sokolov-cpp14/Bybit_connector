@@ -1,20 +1,22 @@
 #include "trade.h"
 
 #include <chrono>
+#include <cstdio>
 #include <string>
 #include <cstring>
 
-#include "settings.h"
-
 namespace {
+
+void setSymbol(char (&target)[16], const std::string &symbol) {
+    std::snprintf(target, sizeof(target), "%s", symbol.c_str());
+}
 
 //! UTC-время в микросекундах. Используется как база для уникальных ID,
 //! чтобы после перезапуска не повторять orderLinkId/reqId.
 uint64_t nowMicroseconds() {
-    return static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::system_clock::now().time_since_epoch())
-                    .count());
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::system_clock::now().time_since_epoch())
+                                         .count());
 }
 
 //! Уникальная база для tradeNumber в рамках процесса и между перезапусками.
@@ -26,7 +28,7 @@ uint64_t nextTradeNumberSeed() {
 
 } // namespace
 
-Trade::Trade() :
+Trade::Trade(const InstrumentConfig &instrument) :
 orderSender(),
 tradeNumber(nextTradeNumberSeed()),
 currentTradeNumber(0),
@@ -37,33 +39,33 @@ orderIsPlaced(false),
 orderIsFilled(false) {
     openLimitOrder.typeOrderRequest = TypeOrderRequest_New;
     openLimitOrder.order_type = OrderType_Limit;
-    openLimitOrder.qty = settings::defaultQty;
-    openLimitOrder.leverage = settings::leverage;
-    strcpy(openLimitOrder.symbol, "BTCUSDT");
+    openLimitOrder.qty = instrument.defaultQty;
+    openLimitOrder.leverage = instrument.leverage;
+    setSymbol(openLimitOrder.symbol, instrument.symbol);
 
     openMarketOrder.typeOrderRequest = TypeOrderRequest_New;
     openMarketOrder.order_type = OrderType_Market;
-    openMarketOrder.qty = settings::defaultQty;
-    openMarketOrder.leverage = settings::leverage;
-    strcpy(openMarketOrder.symbol, "BTCUSDT");
+    openMarketOrder.qty = instrument.defaultQty;
+    openMarketOrder.leverage = instrument.leverage;
+    setSymbol(openMarketOrder.symbol, instrument.symbol);
 
     closeLimitOrder.typeOrderRequest = TypeOrderRequest_New;
     closeLimitOrder.order_type = OrderType_Limit;
-    closeLimitOrder.qty = settings::defaultQty;
+    closeLimitOrder.qty = instrument.defaultQty;
     closeLimitOrder.reduceOnly = true;
-    closeLimitOrder.leverage = settings::leverage;
-    strcpy(closeLimitOrder.symbol, "BTCUSDT");
+    closeLimitOrder.leverage = instrument.leverage;
+    setSymbol(closeLimitOrder.symbol, instrument.symbol);
 
     orderCancel.typeOrderRequest = TypeOrderRequest_Cancel;
-    strcpy(orderCancel.symbol, "BTCUSDT");
+    setSymbol(orderCancel.symbol, instrument.symbol);
     orderCancel.typeOrderId_ = TypeOrderId_OrderLinkId;
 
     closeMarketOrder.typeOrderRequest = TypeOrderRequest_New;
     closeMarketOrder.order_type = OrderType_Market;
-    closeMarketOrder.qty = settings::defaultQty;
+    closeMarketOrder.qty = instrument.defaultQty;
     closeMarketOrder.reduceOnly = true;
-    closeMarketOrder.leverage = settings::leverage;
-    strcpy(closeMarketOrder.symbol, "BTCUSDT");
+    closeMarketOrder.leverage = instrument.leverage;
+    setSymbol(closeMarketOrder.symbol, instrument.symbol);
 }
 
 void Trade::clearStatuses() {
@@ -133,8 +135,7 @@ bool Trade::makeCloseMarketOrder(const Side &side, double qty) {
     return sendOrder(closeMarketOrder);
 }
 
-void Trade::calcSLTP(double price, const Side &side, double takeProfitCoef,
-        double stopLossCoef) {
+void Trade::calcSLTP(double price, const Side &side, double takeProfitCoef, double stopLossCoef) {
     switch (side) {
         case Side_Buy:
             takeProfitPrice = price + takeProfitCoef * price;

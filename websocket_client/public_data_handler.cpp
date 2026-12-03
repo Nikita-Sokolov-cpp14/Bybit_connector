@@ -2,13 +2,15 @@
 #include "p999_latency/check_latency.h"
 
 #include <mutex>
+#include <utility>
 
 DECLARE_LATENCY_MEMBERS(1000)
 
 PublicDataHandler::PublicDataHandler(net::io_context &ioc, ssl::context &sslCtx,
         OrderBook *const orderBook, StatusMessage *const statusMessage,
-        PublicTrade *const publicTrade, const std::string_view userAgent) :
+        PublicTrade *const publicTrade, std::string symbol, const std::string_view userAgent) :
 BaseWebSocketClient(ioc, sslCtx, userAgent),
+symbol_(std::move(symbol)),
 orderbookParser_(orderBook),
 statusParser_(statusMessage),
 publicTradeJsonParser_(publicTrade) {
@@ -40,17 +42,14 @@ void PublicDataHandler::onHandshake(beast::error_code ec) {
 
 // Отправка подписки на потоки данных
 void PublicDataHandler::subscribeToStreams() {
-    // constexpr - строка известна на этапе компиляции
-    static constexpr char subscription_msg[] = "{\"op\":\"subscribe\",\"args\":["
-                                               "\"orderbook.50.BTCUSDT\","
-                                               "\"publicTrade.BTCUSDT\""
-                                               "]}";
     // .глубина. 1 - каждые 10 мс, 50 - каждые 20 мс, 200 - каждые 100мс, 500 - каждые 200
+    subscriptionMsg_ = "{\"op\":\"subscribe\",\"args\":[\"orderbook.50." + symbol_ +
+            "\",\"publicTrade." + symbol_ + "\"]}";
 
-    std::cout << "Отправляем подписку: " << subscription_msg << std::endl;
+    std::cout << "Отправляем подписку: " << subscriptionMsg_ << std::endl;
 
     auto self = static_cast<PublicDataHandler *>(shared_from_this().get());
-    ws_.async_write(net::buffer(subscription_msg),
+    ws_.async_write(net::buffer(subscriptionMsg_),
             [self](beast::error_code ec, std::size_t bytes) { self->onSubscribeSent(ec, bytes); });
 }
 
@@ -86,7 +85,7 @@ void PublicDataHandler::onRead(beast::error_code ec, std::size_t bytesTransferre
         } else if (ec == net::error::operation_aborted) {
             // Операция была отменена - вероятно, из-за закрытия соединения
             std::cout << "onRead: Операция чтения отменена" << std::endl;
-            return;  // Не планируем переподключение, оно уже запланировано
+            return; // Не планируем переподключение, оно уже запланировано
         } else {
             std::cerr << "onRead: Ошибка чтения: " << ec.message() << std::endl;
         }

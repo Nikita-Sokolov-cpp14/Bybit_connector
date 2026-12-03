@@ -23,7 +23,7 @@
 
 class ImbalanceAndLarge : public BaseTradingStrategy {
 public:
-    ImbalanceAndLarge();
+    explicit ImbalanceAndLarge(const SymbolConfig &config);
     ~ImbalanceAndLarge() override;
 
     void setOrderbook(const OrderBook &orderbook) override;

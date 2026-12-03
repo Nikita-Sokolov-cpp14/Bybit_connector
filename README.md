@@ -8,7 +8,8 @@
 в 1-секундные бары, бэктест, walk-forward оптимизация параметров и разбор логов.
 
 > **Осторожно.** Робот торгует реальными средствами. Перед запуском проверьте логику
-> на demo-счёте Bybit и убедитесь, что понимаете настройки в `trading_strategy/settings.h`.
+> на demo-счёте Bybit и убедитесь, что понимаете настройки в
+> `resources/symbols/<SYMBOL>.ini`.
 
 ## Что делает
 
@@ -111,15 +112,20 @@ make
    (`/v5/public/linear`, `/v5/private`, `/v5/trade`). Для demo-счёта используются
    `stream-demo.bybit.com` (места в коде помечены комментариями).
 
-3. **Режим рынка.** `resources/regime_daily.csv` — seed завершённых дневных баров
-   для `ema_20_100_c3`. Перед запуском обновляйте:
+3. **Торговая пара.** `resources/app.ini` задаёт активную пару и базовые
+   каталоги. Конфиг пары — `<config_dir>/<SYMBOL>.ini`, логи —
+   `<log_dir>/<SYMBOL>/`, seed режима — `<regime_dir>/<SYMBOL>.csv`.
+
+4. **Режим рынка.** `resources/regime/<SYMBOL>.csv` — seed завершённых дневных
+   баров для `ema_20_100_c3`. Перед запуском обновляйте:
 
    ```bash
-   python3 resources/update_regime_daily.py
+   python3 resources/update_regime_daily.py --symbol BTCUSDT
    ```
 
-4. **Параметры стратегии.** `trading_strategy/settings.h`: конфигурации PFD,
-   TP/SL, таймауты, плечо, объём, глубина стакана и т.п.
+5. **Параметры стратегии.** `resources/symbols/<SYMBOL>.ini`: параметры
+   инструмента (`priceTickSize`, объём, плечо), PFD-профили, RSI и режим.
+   Читаются через `config_reader/`.
 
 ## Запуск
 
@@ -137,7 +143,7 @@ cd build
 Служебные утилиты:
 
 ```bash
-./aggregate_public_trades/aggregate_public_trades   # пишет ../log_files/aggregated_1s.csv
+./aggregate_public_trades/aggregate_public_trades   # пишет ../log_files/<SYMBOL>/aggregated_1s.csv
 ./check_place_orders/check_place_orders             # проверка жизненного цикла ордера
 ```
 
@@ -154,9 +160,10 @@ cd build
 | `data_structures/` | `OrderBook`, `PublicTrade`, `Order`, `Position`, `Wallet`, `OrderRequest` |
 | `json_parser/` | Разбор сообщений Bybit в структуры |
 | `trading_strategy/` | Базовая стратегия, `ImbalanceAndLarge`, индикаторы, `TradeManager` |
-| `trading_strategy/settings.h` | Все торговые параметры |
+| `config_reader/` | Чтение `app.ini` и per-symbol конфигов |
+| `resources/symbols/` | `<SYMBOL>.ini`: инструмент, PFD, RSI, режим |
 | `loger/` | Запись CSV |
-| `utils/` | Чтение INI-конфигов |
+| `utils/` | Чтение INI-конфигов auth/connection |
 | `limits/` | Пути к конфигам (header-only) |
 | `p999_latency/`, `check_parsing/` | Замер задержек и проверка парсинга |
 | `check_place_orders/` | Проверка постановки/отмены ордеров |

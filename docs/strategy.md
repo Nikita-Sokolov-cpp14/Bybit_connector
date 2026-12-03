@@ -88,14 +88,16 @@ reb   = rebAtr > 2.0 or close > ema20
 липкий, пока не появится `long` или `rebound`. Метка режима на день — состояние
 на закрытии предыдущего дня. Первые 60 дней — warmup (`flat`).
 
-Seed завершённых дней лежит в `resources/regime_daily.csv` и загружается при
-старте. Если файла нет или в нём меньше 61 завершённого дня, C++ завершает
-работу с ошибкой. Обновление: `python3 resources/update_regime_daily.py`.
+Seed завершённых дней лежит в `resources/regime/<SYMBOL>.csv` (путь задаётся
+в `resources/app.ini` и `<SYMBOL>.ini`) и загружается при старте. Если файла
+нет или в нём меньше 61 завершённого дня, C++ завершает работу с ошибкой.
+Обновление: `python3 resources/update_regime_daily.py --symbol <SYMBOL>`.
 
 ## 4. Live-конфигурации
 
-Обе конфигурации описаны в `trading_strategy/settings.h`; один экземпляр
-`PriceFlowDivergence` обслуживает одну конфигурацию.
+Обе конфигурации описаны в `resources/symbols/<SYMBOL>.ini` (секции
+`PFD_S1_SHORT` и `PFD_F1T3_FLAT`); один экземпляр `PriceFlowDivergence`
+обслуживает одну конфигурацию.
 
 | Параметр | `S1_SHORT` | `F1T3_FLAT` |
 |---|---|---|
@@ -157,22 +159,21 @@ stateDiagram-v2
 - **PnL** считается в `finishTrade()`: gross по `openPrice/closePrice` и
   объёму, минус `entryFee + exitFee`; результат пишется в `trades.csv`.
 
-## 6. Параметры (`trading_strategy/settings.h`)
+## 6. Параметры (`resources/symbols/<SYMBOL>.ini`)
 
-| Параметр | Значение по умолчанию |
+| Параметр | Значение по умолчанию (BTCUSDT) |
 |---|---|
-| `defaultQty` | 0.005 BTC |
-| `leverage` | 50 |
-| `coefTakeProfit` / `coefStopLoss` | 3% / 0.75% |
-| `tradeTimeOut` | 48 ч |
-| `spaceToLimitPrice` | 0.0001% от цены |
-| `priceTickSize` | 0.1 (BTCUSDT linear) |
-| `waitOpenLimitOrderTime` / `waitCloseLimitOrderTime` | 5 с |
-| `disbalanceDepthCalc` | 20 уровней |
-| `historyMidPriceSize` / `historyPublicTradeSize` | 50 |
+| `[Instrument].defaultQty` | 0.005 BTC |
+| `[Instrument].leverage` | 50 |
+| `[PFD_*].takeProfit` / `stopLoss` | 3% / 0.75% |
+| `[PFD_*].maxHoldMs` | 48 ч |
+| `[Trade].spaceToLimitPrice` | 0.0001% от цены |
+| `[Instrument].priceTickSize` | 0.1 (BTCUSDT linear) |
+| `[Trade].waitOpenLimitOrderMs` / `waitCloseLimitOrderMs` | 5 с |
+| `[Strategy].historyMidPriceSize` / `historyPublicTradeSize` | 50 |
 
-Параметры OBI/TFI в `settings.h` относятся к старым индикаторам; в текущей
-live-стратегии они не используются (код закомментирован).
+Параметры OBI/TFI оставлены compile-time константами в своих `.cpp`: старые
+индикаторы в текущей live-стратегии не используются (код закомментирован).
 
 ## 7. Ограничения стратегии
 
@@ -184,5 +185,5 @@ live-стратегии они не используются (код заком�
   моделируются упрощённо.
 - Режим и RSI — только входные фильтры: открытая позиция не закрывается при
   смене режима.
-- Seed `regime_daily.csv` нужно обновлять перед каждым запуском, иначе режим
-  после простоя будет неверным.
+- Seed `resources/regime/<SYMBOL>.csv` нужно обновлять перед каждым запуском,
+  иначе режим после простоя будет неверным.

@@ -13,7 +13,7 @@ class PublicDataHandler : public BaseWebSocketClient {
 public:
     // Конструктор: инициализируем все необходимые компоненты
     PublicDataHandler(net::io_context &ioc, ssl::context &sslCtx, OrderBook *const orderBook,
-            StatusMessage *const statusMessage, PublicTrade *const publicTrade,
+            StatusMessage *const statusMessage, PublicTrade *const publicTrade, std::string symbol,
             const std::string_view userAgent);
 
     void setDataCallbacks(ParserCallback obCallback, ParserCallback tradeCallback);
@@ -35,6 +35,8 @@ private:
     void onRead(beast::error_code ec, std::size_t bytesTransferred) override;
 
 private:
+    const std::string symbol_;
+    std::string subscriptionMsg_;
     OrderBookJsonParser orderbookParser_;
     StatusJsonParser statusParser_;
     PublicTradeJsonParser publicTradeJsonParser_;

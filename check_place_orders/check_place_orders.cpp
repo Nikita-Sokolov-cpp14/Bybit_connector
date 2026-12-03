@@ -1,13 +1,14 @@
 #include "check_place_orders.h"
 
 #include "connection_manager/connection_manager.h"
+#include "config_reader/config_reader.h"
 #include "trading_strategy/base_trading_strategy.h"
-#include "trading_strategy/settings.h"
 #include "json_parser/base_json_parser.h"
 
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
@@ -23,8 +24,20 @@ namespace {
 using namespace std::chrono_literals;
 
 constexpr auto waitTime = 20s;
-constexpr double safeBuyPrice = 60000.0;
-constexpr double safeSellPrice = 150000.0;
+
+double floorToTick(double price, double tickSize) {
+    if (tickSize <= 0.0) {
+        return price;
+    }
+    return std::floor(price / tickSize) * tickSize;
+}
+
+double ceilToTick(double price, double tickSize) {
+    if (tickSize <= 0.0) {
+        return price;
+    }
+    return std::ceil(price / tickSize) * tickSize;
+}
 
 const char *sideToString(Side side) {
     return side == Side_Buy ? "Buy" : (side == Side_Sell ? "Sell" : "Unknown");
@@ -94,9 +107,8 @@ struct Observation {
 
     bool waitRequestResult(uint64_t reqId, bool &success, std::string &error) {
         std::unique_lock lock(mutex);
-        const bool done = cv.wait_for(lock, waitTime, [&]() {
-            return requestOk.contains(reqId) || requestFailed.contains(reqId);
-        });
+        const bool done = cv.wait_for(lock, waitTime,
+                [&]() { return requestOk.contains(reqId) || requestFailed.contains(reqId); });
 
         if (!done) {
             return false;
@@ -130,8 +142,8 @@ struct Observation {
 
 class CheckStrategy : public BaseTradingStrategy {
 public:
-    explicit CheckStrategy(Observation &observation) :
-    BaseTradingStrategy(false),
+    CheckStrategy(Observation &observation, const SymbolConfig &config) :
+    BaseTradingStrategy(config, false),
     observation_(observation) {
     }
 
@@ -194,18 +206,18 @@ bool waitForOrderbook(const CheckStrategy &strategy) {
 }
 
 bool placeLimitOrder(ConnectionManager &connectionManager, Observation &observation,
-        TestOrder &testOrder) {
+        const SymbolConfig &config, TestOrder &testOrder) {
     OrderRequest order;
     order.req_id = testOrder.orderLinkId;
     order.typeOrderRequest = TypeOrderRequest_New;
     order.typeOrderId_ = TypeOrderId_OrderLinkId;
     order.side = testOrder.side;
     order.order_type = OrderType_Limit;
-    order.qty = settings::defaultQty;
+    order.qty = config.instrument.defaultQty;
     order.price = testOrder.price;
-    order.leverage = settings::leverage;
+    order.leverage = config.instrument.leverage;
     order.reduceOnly = false;
-    std::strcpy(order.symbol, "BTCUSDT");
+    std::snprintf(order.symbol, sizeof(order.symbol), "%s", config.symbol.c_str());
     order.enqueue_time = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now().time_since_epoch())
                                  .count();
@@ -245,7 +257,7 @@ bool placeLimitOrder(ConnectionManager &connectionManager, Observation &observat
 }
 
 bool cancelLimitOrder(ConnectionManager &connectionManager, Observation &observation,
-        TestOrder &testOrder) {
+        const SymbolConfig &config, TestOrder &testOrder) {
     OrderRequest cancel;
     cancel.req_id = testOrder.cancelRequestId;
     cancel.typeOrderRequest = TypeOrderRequest_Cancel;
@@ -255,7 +267,7 @@ bool cancelLimitOrder(ConnectionManager &connectionManager, Observation &observa
     cancel.enqueue_time = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now().time_since_epoch())
                                   .count();
-    std::strcpy(cancel.symbol, "BTCUSDT");
+    std::snprintf(cancel.symbol, sizeof(cancel.symbol), "%s", config.symbol.c_str());
 
     std::cout << "[CANCEL] " << testOrder.name << " orderLinkId=" << testOrder.orderLinkId
               << " cancelReqId=" << cancel.req_id << std::endl;
@@ -291,10 +303,13 @@ bool cancelLimitOrder(ConnectionManager &connectionManager, Observation &observa
 int runCheckPlaceOrders() {
     std::cout << "=== check_place_orders: limit order lifecycle ===" << std::endl;
 
-    Observation observation;
-    CheckStrategy strategy(observation);
+    const TradingConfig config = readTradingConfig();
+    std::cout << "Trading symbol: " << config.symbol.symbol << std::endl;
 
-    ConnectionManager connectionManager;
+    Observation observation;
+    CheckStrategy strategy(observation, config.symbol);
+
+    ConnectionManager connectionManager(config.symbol);
     connectionManager.subscribeStrategy(&strategy);
     connectionManager.connect();
 
@@ -317,20 +332,24 @@ int runCheckPlaceOrders() {
 
     const double bestBid = strategy.bestBid();
     const double bestAsk = strategy.bestAsk();
-    std::cout << "[INFO] BTCUSDT bid=" << bestBid << " ask=" << bestAsk << std::endl;
+    std::cout << "[INFO] " << config.symbol.symbol << " bid=" << bestBid << " ask=" << bestAsk
+              << std::endl;
 
-    if (bestBid <= safeBuyPrice * 1.02) {
-        std::cout << "[FAIL] buy price is too close to market or market is below expected"
-                  << std::endl;
+    if (bestBid <= 0.0 || bestAsk <= 0.0) {
+        std::cout << "[FAIL] invalid best bid/ask" << std::endl;
         return 1;
     }
-    if (bestAsk >= safeSellPrice * 0.98) {
-        std::cout << "[FAIL] sell price is too close to market" << std::endl;
+
+    //! Безопасные цены далеко от рынка, но выровнены по tickSize инструмента.
+    const double safeBuyPrice = floorToTick(bestBid * 0.5, config.symbol.instrument.priceTickSize);
+    const double safeSellPrice = ceilToTick(bestAsk * 1.5, config.symbol.instrument.priceTickSize);
+    if (safeBuyPrice <= 0.0 || safeSellPrice <= safeBuyPrice) {
+        std::cout << "[FAIL] can't calculate safe limit prices" << std::endl;
         return 1;
     }
 
     const uint64_t baseId = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch())
+                                    std::chrono::system_clock::now().time_since_epoch())
                                     .count() *
             10;
     std::array<TestOrder, 2> orders {{
@@ -341,7 +360,7 @@ int runCheckPlaceOrders() {
     bool allOk = true;
 
     for (TestOrder &order : orders) {
-        if (!placeLimitOrder(connectionManager, observation, order)) {
+        if (!placeLimitOrder(connectionManager, observation, config.symbol, order)) {
             allOk = false;
         }
     }
@@ -352,7 +371,7 @@ int runCheckPlaceOrders() {
         if (!order.requestAccepted) {
             continue;
         }
-        if (!cancelLimitOrder(connectionManager, observation, order)) {
+        if (!cancelLimitOrder(connectionManager, observation, config.symbol, order)) {
             allOk = false;
         }
     }

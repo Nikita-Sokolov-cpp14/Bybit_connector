@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Проверка и обновление resources/regime_daily.csv.
+"""Проверка и обновление resources/regime/<SYMBOL>.csv.
 
 Что делает:
-  1. Читает regime_daily.csv и проверяет, что в нём есть все завершённые
+  1. Читает seed-файл режима и проверяет, что в нём есть все завершённые
      UTC-дни до вчерашнего включительно.
   2. Недостающие дни сначала пытается получить с Bybit (дневные klines
-     linear BTCUSDT, UTC).
-  3. Если биржа не отдала день, берёт 1s-бары из log_files/aggregated_1s.csv
-     и агрегирует их в дневной OHLC.
+     выбранного символа, UTC).
+  3. Если биржа не отдала день, берёт 1s-бары из
+     log_files/<SYMBOL>/aggregated_1s.csv и агрегирует их в дневной OHLC.
   4. Если день не найден нигде — печатает ошибку и завершается с кодом 1.
 
 Текущий (незавершённый) UTC-день добавляется/обновляется из
-log_files/aggregated_1s.csv. C++ использует его только как начало
+log_files/<SYMBOL>/aggregated_1s.csv. C++ использует его только как начало
 сегодняшнего дневного OHLC; в автомат режима день попадает после
 завершения (после 00:00 UTC).
 
@@ -36,8 +36,8 @@ import pandas as pd
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPT_DIR.parent
-DEFAULT_FILE = SCRIPT_DIR / "regime_daily.csv"
-DEFAULT_LOG = PROJECT_ROOT / "log_files" / "aggregated_1s.csv"
+DEFAULT_REGIME_DIR = SCRIPT_DIR / "regime"
+DEFAULT_LOG_DIR = PROJECT_ROOT / "log_files"
 KLINE_URL = "https://api.bybit.com/v5/market/kline"
 DEFAULT_SYMBOL = "BTCUSDT"
 DEFAULT_START = date(2024, 9, 1)
@@ -183,9 +183,11 @@ def write_file(path: Path, rows: list[dict]) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Проверить и обновить regime_daily.csv")
-    parser.add_argument("--file", type=Path, default=DEFAULT_FILE)
-    parser.add_argument("--log-file", type=Path, default=DEFAULT_LOG)
+    parser = argparse.ArgumentParser(description="Проверить и обновить seed режима")
+    parser.add_argument("--file", type=Path, default=None,
+                        help="по умолчанию resources/regime/<SYMBOL>.csv")
+    parser.add_argument("--log-file", type=Path, default=None,
+                        help="по умолчанию log_files/<SYMBOL>/aggregated_1s.csv")
     parser.add_argument("--symbol", default=DEFAULT_SYMBOL)
     parser.add_argument("--start", type=parse_day, default=DEFAULT_START,
                         help="с какой даты строить файл, если он отсутствует")
@@ -204,7 +206,8 @@ def main() -> int:
     current_day = as_of
     include_today = not args.exclude_today
 
-    path = args.file
+    path = args.file or (DEFAULT_REGIME_DIR / f"{args.symbol}.csv")
+    log_file = args.log_file or (DEFAULT_LOG_DIR / args.symbol / "aggregated_1s.csv")
     try:
         existing = load_existing(path)
     except Exception as exc:
@@ -251,20 +254,20 @@ def main() -> int:
 
     if log_needed:
         try:
-            log_rows = load_from_log(args.log_file, log_needed)
+            log_rows = load_from_log(log_file, log_needed)
             for day in log_needed:
                 if day in log_rows:
                     resolved[day] = log_rows[day]
                     sources[day] = "log_today" if day == current_day else "log"
         except Exception as exc:
-            print(f"WARNING: не удалось прочитать {args.log_file}: {exc}", file=sys.stderr)
+            print(f"WARNING: не удалось прочитать {log_file}: {exc}", file=sys.stderr)
 
     unresolved_completed = [d for d in missing_completed if d not in resolved]
     if unresolved_completed:
         dates = ", ".join(d.isoformat() for d in unresolved_completed)
         print(
             f"ERROR: нет данных за {dates}. "
-            f"Bybit API и {args.log_file} не содержат эти дни.",
+            f"Bybit API и {log_file} не содержат эти дни.",
             file=sys.stderr,
         )
         return 1
@@ -276,11 +279,11 @@ def main() -> int:
         elif current_day in existing_by_date:
             #! Лог сегодня пуст, но строка уже есть — оставляем как есть.
             print(f"WARNING: за текущий день {current_day} нет новых данных в "
-                  f"{args.log_file}; оставлена прежняя строка.", file=sys.stderr)
+                  f"{log_file}; оставлена прежняя строка.", file=sys.stderr)
         else:
             print(
                 f"ERROR: за текущий день {current_day} нет данных в "
-                f"{args.log_file}, и в {path} такой строки нет.",
+                f"{log_file}, и в {path} такой строки нет.",
                 file=sys.stderr,
             )
             return 1
@@ -297,7 +300,7 @@ def main() -> int:
     changed_days.sort()
 
     if not changed_days:
-        msg = (f"OK: regime_daily.csv свежий. Завершённые дни до {target_end}"
+        msg = (f"OK: {path} свежий. Завершённые дни до {target_end}"
                f" уже есть.")
         if include_today and current_day in existing_by_date:
             msg += f" Текущий день {current_day} в файле есть."
@@ -328,7 +331,7 @@ def main() -> int:
     if include_today and current_day in resolved:
         parts.append(f"текущий день {current_day} из лога")
     print(
-        f"OK: regime_daily.csv обновлён ({', '.join(parts)}). "
+        f"OK: {path} обновлён ({', '.join(parts)}). "
         f"Источники: {src_text}. Последняя дата: {rows[-1]['date']}."
     )
     return 0

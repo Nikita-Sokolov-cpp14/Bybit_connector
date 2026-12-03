@@ -13,8 +13,8 @@
 
 ## Соглашения
 
-- Все торговые параметры собраны в `trading_strategy/settings.h`, конфигурации
-  PFD — в `trading_strategy/indicators/price_flow_divergence/pfd_config.h`.
+- Глобальные пути и активная пара — в `resources/app.ini`; параметры инструмента,
+  PFD и RSI — в `resources/symbols/<SYMBOL>.ini`, читаются `config_reader/`.
 - Пути к конфигам и логам относительны рабочей директории: запуск из `build/`.
 - Время в расчётах стратегии — UTC; в логах встречаются как UTC (мс), так и
   локальные мс (`ts_local_ms`).

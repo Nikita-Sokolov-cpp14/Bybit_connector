@@ -5,28 +5,28 @@
 #include <iostream>
 #include <utility>
 
-#include "settings.h"
 #include "data_structures/public_trade.h"
 
-ImbalanceAndLarge::ImbalanceAndLarge() :
+ImbalanceAndLarge::ImbalanceAndLarge(const SymbolConfig &config) :
+BaseTradingStrategy(config),
 disbalanceAverage_(0),
 orderbookIsUpdate_(false),
 publicTradeIsUpdate_(false),
 needCheckCurPrice_(false),
 orderIsUpdate_(false),
-midPrices_(settings::historyMidPriceSize),
-publicTrades_(settings::historyPublicTradeSize),
+midPrices_(config.strategy.historyMidPriceSize),
+publicTrades_(config.strategy.historyPublicTradeSize),
 currentBestAskPrice_(0.0),
 currentBestBidPrice_(0.0),
 currentMidPrice_(0.0),
 // signalTfi_(std::nullopt),
 // signalObi_(std::nullopt),
 signalTotal_(std::nullopt),
-shortPfd_(settings::S1_SHORT),
-flatPfd_(settings::F1T3_FLAT),
+shortPfd_(config.shortPfd, config.regime.dataPath),
+flatPfd_(config.flatPfd, config.regime.dataPath),
 // orderBookImbalance_(),
 // tradeFlowImbalance_(),
-loger_("../log_files/total_signals.csv") {
+loger_(config.totalSignalsLogPath) {
     loger_.recordValue("ts");
     loger_.recordValue("mid_price");
     // loger_.recordValue("signal_obi");
@@ -53,7 +53,8 @@ void ImbalanceAndLarge::setOrderbook(const OrderBook &orderbook) {
     //! Цена PFD берётся только из publicTrade (last-second VWAP). Здесь
     //! передаём только часы для закрытия фиксированного UTC-интервала.
     const uint64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count();
+            std::chrono::system_clock::now().time_since_epoch())
+                                 .count();
     shortPfd_.advanceTime(now);
     flatPfd_.advanceTime(now);
 
@@ -169,8 +170,7 @@ void ImbalanceAndLarge::onMarketUpdate() {
     //! один и тот же сигнал на каждом обновлении стакана.
     const uint64_t shortVersion = shortPfd_.getSignalVersion();
     const uint64_t flatVersion = flatPfd_.getSignalVersion();
-    if (shortVersion == lastShortSignalVersion_ &&
-            flatVersion == lastFlatSignalVersion_) {
+    if (shortVersion == lastShortSignalVersion_ && flatVersion == lastFlatSignalVersion_) {
         return;
     }
     lastShortSignalVersion_ = shortVersion;

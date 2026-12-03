@@ -1,6 +1,7 @@
 #include "aggregate_public_trades.h"
 
 #include "connection_manager/connection_manager.h"
+#include "config_reader/config_reader.h"
 #include "trading_strategy/base_trading_strategy.h"
 #include "data_structures/public_trade.h"
 
@@ -19,10 +20,6 @@
 #include <thread>
 
 namespace {
-
-#ifndef HFT_AGGREGATED_1S_PATH
-#define HFT_AGGREGATED_1S_PATH "../log_files/aggregated_1s.csv"
-#endif
 
 constexpr uint64_t lateGraceMs = 1000;
 constexpr auto mainLoopStep = std::chrono::milliseconds(200);
@@ -223,9 +220,9 @@ private:
 
 class AggregationStrategy : public BaseTradingStrategy {
 public:
-    AggregationStrategy() :
-    BaseTradingStrategy(false),
-    aggregator_(HFT_AGGREGATED_1S_PATH) {
+    explicit AggregationStrategy(const SymbolConfig &config) :
+    BaseTradingStrategy(config, false),
+    aggregator_(config.aggregated1sLogPath) {
     }
 
     void setOrderbook(const OrderBook &) override {
@@ -262,13 +259,16 @@ int runAggregatePublicTrades() {
     std::signal(SIGTERM, handleSignal);
 #endif
 
-    AggregationStrategy strategy;
+    const TradingConfig config = readTradingConfig();
+    std::cout << "Trading symbol: " << config.symbol.symbol << std::endl;
+
+    AggregationStrategy strategy(config.symbol);
     {
-        ConnectionManager connectionManager;
+        ConnectionManager connectionManager(config.symbol);
         connectionManager.subscribeStrategy(&strategy);
         connectionManager.connect();
 
-        std::cout << "Logging public trades to " << HFT_AGGREGATED_1S_PATH << std::endl;
+        std::cout << "Logging public trades to " << config.symbol.aggregated1sLogPath << std::endl;
         std::cout << "Press Ctrl+C to stop." << std::endl;
 
         while (!stopRequested.load()) {

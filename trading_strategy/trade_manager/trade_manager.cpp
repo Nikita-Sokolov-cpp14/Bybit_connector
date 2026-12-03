@@ -1,5 +1,4 @@
 #include "trade_manager.h"
-#include "settings.h"
 #include "json_parser/base_json_parser.h"
 
 #include <chrono>
@@ -7,22 +6,6 @@
 #include <string>
 
 namespace {
-
-double totalProfit = 0.0;
-double totalProfitPercent = 0.0;
-int totalCount = 0;
-int countPositive = 0;
-int stopLossCount = 0;
-int takeProfitCount = 0;
-int inverseSignalCount = 0;
-int timeoutCount = 0;
-
-int countLimitOpenMiss = 0;
-int countLimitOpenFilled = 0;
-int countMarketOpenFilled = 0;
-int countLimitCloseMiss = 0;
-int countLimitCloseFilled = 0;
-int countCloseMarket = 0;
 
 constexpr double qtyEpsilon = 1e-12;
 constexpr auto closeRetryInterval = std::chrono::seconds(1);
@@ -112,38 +95,41 @@ uint64_t systemTimeMs() {
             .count();
 }
 
-inline double roundToTick(const double price, const Side &side) {
-    if (settings::priceTickSize <= 0.0) {
+inline double roundToTick(const double price, const Side &side, const double tickSize) {
+    if (tickSize <= 0.0) {
         return price;
     }
 
-    const double ticks = price / settings::priceTickSize;
+    const double ticks = price / tickSize;
     const double epsilon = 1e-9;
-    const double roundedTicks = (side == Side_Buy) ? std::floor(ticks + epsilon)
-                                                   : std::ceil(ticks - epsilon);
-    return roundedTicks * settings::priceTickSize;
+    const double roundedTicks =
+            (side == Side_Buy) ? std::floor(ticks + epsilon) : std::ceil(ticks - epsilon);
+    return roundedTicks * tickSize;
 }
 
-inline double CalcLimitPrice(const double price, const Side &side) {
-    double delta = settings::spaceToLimitPrice * price;
+inline double calcLimitPrice(const double price, const Side &side, const double tickSize,
+        const double spaceToLimitPrice) {
+    double delta = spaceToLimitPrice * price;
     if (side == Side_Buy) {
         delta *= -1.0;
     }
-    return roundToTick(price + delta, side);
+    return roundToTick(price + delta, side, tickSize);
 }
 
 } // namespace
 
-TradeManager::TradeManager(bool enableLogs) :
-takeProfitCoef_(settings::coefTakeProfit),
-stopLossCoef_(settings::coefStopLoss),
-tradeTimeout_(settings::tradeTimeOut) {
+TradeManager::TradeManager(const SymbolConfig &config, bool enableLogs) :
+config_(config),
+takeProfitCoef_(config.shortPfd.takeProfit),
+stopLossCoef_(config.shortPfd.stopLoss),
+tradeTimeout_(std::chrono::milliseconds(config.shortPfd.maxHoldMs)),
+currentTrade_(config.instrument) {
     if (!enableLogs) {
         return;
     }
 
-    ordersLoger_ = std::make_unique<Logger>("../log_files/orders.csv", true, true);
-    tradesLoger_ = std::make_unique<Logger>("../log_files/trades.csv", true, true);
+    ordersLoger_ = std::make_unique<Logger>(config_.ordersLogPath, true, true);
+    tradesLoger_ = std::make_unique<Logger>(config_.tradesLogPath, true, true);
 
     if (ordersLoger_->isEmptyAtOpen()) {
         ordersLoger_->recordValue("ts_local_ms");
@@ -186,7 +172,6 @@ tradeTimeout_(settings::tradeTimeOut) {
         tradesLoger_->recordValue("total_net_pnl");
         tradesLoger_->endStr();
     }
-
 }
 
 void TradeManager::setOrderSender(Trade::OrderSender orderSender) {
@@ -237,7 +222,8 @@ void TradeManager::onOrderRequestResult(const OrderRequestResult &result) {
 
     auto it = currentTrade_.ordersStatus.find(targetOrderId);
     if (it == currentTrade_.ordersStatus.end()) {
-        std::cout << "TradeManager: request result for unknown order " << targetOrderId << std::endl;
+        std::cout << "TradeManager: request result for unknown order " << targetOrderId
+                  << std::endl;
         return;
     }
 
@@ -247,9 +233,9 @@ void TradeManager::onOrderRequestResult(const OrderRequestResult &result) {
         return;
     }
 
-    std::cout << "[ORDER REQUEST FAILED] op="
-              << static_cast<int>(result.request.typeOrderRequest) << " order=" << targetOrderId
-              << " retCode=" << result.retCode << " retMsg=" << result.retMsg << std::endl;
+    std::cout << "[ORDER REQUEST FAILED] op=" << static_cast<int>(result.request.typeOrderRequest)
+              << " order=" << targetOrderId << " retCode=" << result.retCode
+              << " retMsg=" << result.retMsg << std::endl;
 
     if (!currentTradeSide_.has_value()) {
         return;
@@ -260,7 +246,7 @@ void TradeManager::onOrderRequestResult(const OrderRequestResult &result) {
             if (waitOpenLimitOrder_) {
                 //! Лимитный ордер не был принят биржей. Считаем сделку не
                 //! состоявшейся, чтобы не копить "вечно ожидающий" ордер.
-                countLimitOpenMiss++;
+                countLimitOpenMiss_++;
                 resetTradeState();
                 currentTradeSide_ = std::nullopt;
             } else if (waitCancelOpenLimitOrder_) {
@@ -327,7 +313,10 @@ void TradeManager::makeTrade(const double price, const Side &side, const PfdConf
     resetTradeState();
     currentTradeSide_ = std::nullopt;
 
-    if (currentTrade_.makeTradeByLimitOrder(CalcLimitPrice(price, side), side)) {
+    if (currentTrade_.makeTradeByLimitOrder(calcLimitPrice(price, side,
+                                                    config_.instrument.priceTickSize,
+                                                    config_.trade.spaceToLimitPrice),
+                side)) {
         currentTradeSide_ = side;
         timePlaceOpenOrder_ = std::chrono::steady_clock::now();
         waitOpenLimitOrder_ = true;
@@ -382,15 +371,16 @@ void TradeManager::closeTrade(CloseReason reason) {
     }
 
     closeReason_ = reason;
-    pendingCloseQty = (openQty > qtyEpsilon) ? (openQty - closePartiallyFilledQty)
-                                             : currentTrade_.openLimitOrder.qty;
+    pendingCloseQty = (openQty > qtyEpsilon) ? (openQty - closePartiallyFilledQty) :
+                                               currentTrade_.openLimitOrder.qty;
     if (pendingCloseQty <= qtyEpsilon) {
         finishTrade();
         return;
     }
 
     const Side side = (currentTradeSide_ == Side_Buy) ? Side_Sell : Side_Buy;
-    const double limitPrice = CalcLimitPrice(currentPrice, side);
+    const double limitPrice = calcLimitPrice(currentPrice, side, config_.instrument.priceTickSize,
+            config_.trade.spaceToLimitPrice);
     if (!currentTrade_.makeCloseLimitOrder(limitPrice, side, pendingCloseQty)) {
         logOrderSent(currentTrade_.closeLimitOrder, "close_limit", false);
         timePlaceCloseOrder_ = std::chrono::steady_clock::now();
@@ -417,14 +407,16 @@ void TradeManager::checkCurrentPrice(const double price) {
 
     //! Сделка открыта, но превышено максимальное время удержания.
     if (tradeIsOpen_ && (now - startTrade_ > tradeTimeout_) && !isCloseInProgress()) {
-        timeoutCount++;
+        timeoutCount_++;
         closeTrade(CloseReason_Timeout);
         return;
     }
 
     //! Ждём исполнения открывающего лимитного ордера.
-    if (waitOpenLimitOrder_ && (now - timePlaceOpenOrder_ > settings::waitOpenLimitOrderTime)) {
-        countLimitOpenMiss++;
+    if (waitOpenLimitOrder_ &&
+            (now - timePlaceOpenOrder_ >
+                    std::chrono::milliseconds(config_.trade.waitOpenLimitOrderMs))) {
+        countLimitOpenMiss_++;
         std::cout << "TradeManager: open limit timeout, cancel and send market" << std::endl;
         cancelOpenLimitOrder();
         return;
@@ -432,7 +424,8 @@ void TradeManager::checkCurrentPrice(const double price) {
 
     //! Отмена открывающего ордера отправлена, но подтверждения нет - повторяем отмену.
     if (waitCancelOpenLimitOrder_ &&
-            (now - timePlaceOpenOrder_ > settings::waitOpenLimitOrderTime)) {
+            (now - timePlaceOpenOrder_ >
+                    std::chrono::milliseconds(config_.trade.waitOpenLimitOrderMs))) {
         if (currentTrade_.cancelOrder(currentTrade_.openLimitOrder.req_id)) {
             timePlaceOpenOrder_ = now;
             logOrderSent(currentTrade_.orderCancel, "cancel_open_limit", true);
@@ -442,8 +435,9 @@ void TradeManager::checkCurrentPrice(const double price) {
 
     //! Ждём исполнения закрывающего лимитного ордера.
     if (waitCloseLimitOrder_ && !waitCloseMarketOrder_ &&
-            (now - timePlaceCloseOrder_ > settings::waitCloseLimitOrderTime)) {
-        countLimitCloseMiss++;
+            (now - timePlaceCloseOrder_ >
+                    std::chrono::milliseconds(config_.trade.waitCloseLimitOrderMs))) {
+        countLimitCloseMiss_++;
         std::cout << "TradeManager: close limit timeout, cancel and send market" << std::endl;
         cancelCloseLimitOrder();
         return;
@@ -451,7 +445,8 @@ void TradeManager::checkCurrentPrice(const double price) {
 
     //! Отмена закрывающего ордера отправлена, но подтверждения нет - повторяем отмену.
     if (waitCancelCloseLimitOrder_ &&
-            (now - timePlaceCloseOrder_ > settings::waitCloseLimitOrderTime)) {
+            (now - timePlaceCloseOrder_ >
+                    std::chrono::milliseconds(config_.trade.waitCloseLimitOrderMs))) {
         if (currentTrade_.cancelOrder(currentTrade_.closeLimitOrder.req_id)) {
             timePlaceCloseOrder_ = now;
             logOrderSent(currentTrade_.orderCancel, "cancel_close_limit", true);
@@ -479,7 +474,7 @@ void TradeManager::handleOpenLimitOrder(const OrderEvent &order) {
             if (tradeIsOpen_) {
                 return;
             }
-            countLimitOpenFilled++;
+            countLimitOpenFilled_++;
             waitOpenLimitOrder_ = false;
             waitCancelOpenLimitOrder_ = false;
             enterTrade(order, false);
@@ -514,7 +509,7 @@ void TradeManager::handleOpenMarketOrder(const OrderEvent &order) {
             if (tradeIsOpen_) {
                 return;
             }
-            countMarketOpenFilled++;
+            countMarketOpenFilled_++;
             waitOpenMarketOrder_ = false;
             enterTrade(order, true);
             break;
@@ -543,8 +538,9 @@ void TradeManager::handleCloseLimitOrder(const OrderEvent &order) {
             if (!tradeIsOpen_) {
                 return;
             }
-            countLimitCloseFilled++;
-            closePrice = (order.avgPrice > 0.0) ? order.avgPrice : currentTrade_.closeLimitOrder.price;
+            countLimitCloseFilled_++;
+            closePrice =
+                    (order.avgPrice > 0.0) ? order.avgPrice : currentTrade_.closeLimitOrder.price;
             closeQty = closePartiallyFilledQty +
                     ((order.cumExecQty > qtyEpsilon) ? order.cumExecQty : pendingCloseQty);
             if (order.cumExecQty > qtyEpsilon) {
@@ -571,8 +567,8 @@ void TradeManager::handleCloseLimitOrder(const OrderEvent &order) {
             exitFee += order.cumExecFee;
             const double remaining = openQty - closePartiallyFilledQty;
             if (remaining <= qtyEpsilon) {
-                closePrice = (order.avgPrice > 0.0) ? order.avgPrice
-                                                    : currentTrade_.closeLimitOrder.price;
+                closePrice = (order.avgPrice > 0.0) ? order.avgPrice :
+                                                      currentTrade_.closeLimitOrder.price;
                 closeQty = closePartiallyFilledQty;
                 closeFillTimeMs = systemTimeMs();
                 finishTrade();
@@ -589,7 +585,7 @@ void TradeManager::handleCloseLimitOrder(const OrderEvent &order) {
 void TradeManager::handleCloseMarketOrder(const OrderEvent &order) {
     switch (order.status) {
         case OrderStatus_Filled:
-            countCloseMarket++;
+            countCloseMarket_++;
             closeQty = closePartiallyFilledQty + order.cumExecQty;
             if (order.cumExecQty <= qtyEpsilon) {
                 closeQty = closePartiallyFilledQty + pendingCloseQty;
@@ -644,11 +640,11 @@ void TradeManager::enterTrade(const OrderEvent &order, bool byMarket) {
     openByMarket_ = byMarket;
     startTrade_ = std::chrono::steady_clock::now();
     openFillTimeMs = systemTimeMs();
-    openPrice = (order.avgPrice > 0.0) ? order.avgPrice
-                                       : ((order.price > 0.0) ? order.price : currentPrice);
-    openQty = (order.cumExecQty > qtyEpsilon)
-                      ? order.cumExecQty
-                      : ((order.qty > qtyEpsilon) ? order.qty : settings::defaultQty);
+    openPrice = (order.avgPrice > 0.0) ? order.avgPrice :
+                                         ((order.price > 0.0) ? order.price : currentPrice);
+    openQty = (order.cumExecQty > qtyEpsilon) ?
+            order.cumExecQty :
+            ((order.qty > qtyEpsilon) ? order.qty : config_.instrument.defaultQty);
     entryFee = order.cumExecFee;
 
     waitOpenLimitOrder_ = false;
@@ -718,27 +714,27 @@ void TradeManager::finishTrade() {
     const double notional = openPrice * closeQty;
     const double netPnlPercent = (notional > qtyEpsilon) ? (netPnl / notional) * 100.0 : 0.0;
 
-    totalProfit += netPnl;
-    totalProfitPercent += netPnlPercent;
-    totalCount++;
+    totalProfit_ += netPnl;
+    totalProfitPercent_ += netPnlPercent;
+    totalCount_++;
     if (netPnl > 0.0) {
-        countPositive++;
+        countPositive_++;
     }
     if (closeReason_ == CloseReason_StopLoss) {
-        stopLossCount++;
+        stopLossCount_++;
     } else if (closeReason_ == CloseReason_TakeProfit) {
-        takeProfitCount++;
+        takeProfitCount_++;
     } else if (closeReason_ == CloseReason_InverseSignal) {
-        inverseSignalCount++;
+        inverseSignalCount_++;
     }
 
     logTradeResult(grossPnl, fees, netPnl, netPnlPercent);
 
-    std::cout << "[TRADE CLOSED] #" << currentTrade_.currentTradeNumber << " "
-              << sideToString(side) << " reason=" << closeReasonToString(closeReason_)
-              << " open=" << openPrice << " close=" << closePrice << " qty=" << closeQty
-              << " pnl=" << netPnl << " USDT (" << netPnlPercent << "%)"
-              << " | total=" << totalProfit << " USDT over " << totalCount << " trades"
+    std::cout << "[TRADE CLOSED] #" << currentTrade_.currentTradeNumber << " " << sideToString(side)
+              << " reason=" << closeReasonToString(closeReason_) << " open=" << openPrice
+              << " close=" << closePrice << " qty=" << closeQty << " pnl=" << netPnl << " USDT ("
+              << netPnlPercent << "%)"
+              << " | total=" << totalProfit_ << " USDT over " << totalCount_ << " trades"
               << std::endl;
 
     waitCloseLimitOrder_ = false;
@@ -850,8 +846,8 @@ void TradeManager::moveOpenOrderToPrice() {
         return;
     }
 
-    if (!currentTrade_.replaceLimitOpenOrder(
-                CalcLimitPrice(currentPrice, currentTradeSide_.value()))) {
+    if (!currentTrade_.replaceLimitOpenOrder(calcLimitPrice(currentPrice, currentTradeSide_.value(),
+                config_.instrument.priceTickSize, config_.trade.spaceToLimitPrice))) {
         std::cout << "TradeManager::moveOpenOrderToPrice: can't replace order" << std::endl;
     }
 }
@@ -929,9 +925,9 @@ void TradeManager::logOrderUpdate(const OrderEvent &order, Trade::OrderType orde
 
     const uint64_t now = systemTimeMs();
     const uint64_t latencyUs = (order.recvTimeMs > 0 && order.updatedTime > 0 &&
-            order.recvTimeMs >= order.updatedTime)
-            ? (order.recvTimeMs - order.updatedTime) * 1000
-            : 0;
+                                       order.recvTimeMs >= order.updatedTime) ?
+            (order.recvTimeMs - order.updatedTime) * 1000 :
+            0;
 
     ordersLoger_->recordValue(now);
     ordersLoger_->recordValue(currentTrade_.currentTradeNumber);
@@ -961,9 +957,9 @@ void TradeManager::logTradeResult(double grossPnl, double fees, double netPnl,
     }
 
     const Side side = currentTradeSide_.value_or(Side_Unknown);
-    const uint64_t holdMs = (closeFillTimeMs >= openFillTimeMs && openFillTimeMs > 0)
-            ? (closeFillTimeMs - openFillTimeMs)
-            : 0;
+    const uint64_t holdMs = (closeFillTimeMs >= openFillTimeMs && openFillTimeMs > 0) ?
+            (closeFillTimeMs - openFillTimeMs) :
+            0;
 
     tradesLoger_->recordValue(currentTrade_.currentTradeNumber);
     tradesLoger_->recordValue(sideToString(side));
@@ -980,6 +976,6 @@ void TradeManager::logTradeResult(double grossPnl, double fees, double netPnl,
     tradesLoger_->recordValue(fees);
     tradesLoger_->recordValue(netPnl);
     tradesLoger_->recordValue(netPnlPercent);
-    tradesLoger_->recordValue(totalProfit);
+    tradesLoger_->recordValue(totalProfit_);
     tradesLoger_->endStr();
 }

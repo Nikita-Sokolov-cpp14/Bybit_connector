@@ -12,6 +12,7 @@
 #include "data_structures/position.h"
 #include "loger/loger.h"
 #include "trade.h"
+#include "config_reader/config_reader.h"
 #include "trading_strategy/indicators/price_flow_divergence/pfd_config.h"
 
 /**
@@ -45,7 +46,7 @@ enum CloseReason {
 
 class TradeManager {
 public:
-    explicit TradeManager(bool enableLogs = true);
+    explicit TradeManager(const SymbolConfig &config, bool enableLogs = true);
 
     void setOrderSender(Trade::OrderSender orderSender);
     void setOrder(const OrderEvent &order);
@@ -67,9 +68,28 @@ public:
     void checkCurrentPrice(const double price);
 
 private:
+    const SymbolConfig config_;
+
     double takeProfitCoef_ = 0.0;
     double stopLossCoef_ = 0.0;
     std::chrono::milliseconds tradeTimeout_ {0};
+
+    //! Статистика ведётся на экземпляр TradeManager, чтобы при переходе
+    //! к нескольким парам в одном процессе символы не смешивались.
+    double totalProfit_ = 0.0;
+    double totalProfitPercent_ = 0.0;
+    int totalCount_ = 0;
+    int countPositive_ = 0;
+    int stopLossCount_ = 0;
+    int takeProfitCount_ = 0;
+    int inverseSignalCount_ = 0;
+    int timeoutCount_ = 0;
+    int countLimitOpenMiss_ = 0;
+    int countLimitOpenFilled_ = 0;
+    int countMarketOpenFilled_ = 0;
+    int countLimitCloseMiss_ = 0;
+    int countLimitCloseFilled_ = 0;
+    int countCloseMarket_ = 0;
 
     std::optional<Side> currentTradeSide_;
     Trade currentTrade_;

@@ -1,5 +1,4 @@
 #include "price_flow_divergence.h"
-#include "settings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -9,6 +8,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -42,8 +42,9 @@ bool equalsIgnoreCase(std::string_view lhs, std::string_view rhs) {
 //! Консервативный вариант: TP 1.5% / SL 0.5% / hold 24h.
 //! Параметры и источники сигнала соответствуют Python-research.
 
-PriceFlowDivergence::PriceFlowDivergence(const PfdConfig &config) :
+PriceFlowDivergence::PriceFlowDivergence(const PfdConfig &config, std::string regimeDataPath) :
 config_(config),
+regimeDataPath_(std::move(regimeDataPath)),
 buyVolAccum_(0.0),
 sellVolAccum_(0.0),
 currentIntervalStart_(0),
@@ -111,9 +112,9 @@ loger_(config.logPath) {
             }
         }
 
-        if (!regime_.loadCsv(settings::regimeSeedPath, today)) {
-            std::cerr << "FATAL: regime seed not found or unreadable: "
-                      << settings::regimeSeedPath << std::endl;
+        if (!regime_.loadCsv(regimeDataPath_, today)) {
+            std::cerr << "FATAL: regime seed not found or unreadable: " << regimeDataPath_
+                      << std::endl;
             throw std::runtime_error("regime seed is required");
         }
         if (regime_.days() < 61) {
@@ -130,10 +131,10 @@ loger_(config.logPath) {
         double dayLow = 0.0;
         double dayClose = 0.0;
         if (!today.empty() &&
-                regime_.loadTodayRow(settings::regimeSeedPath, today,
-                        dayOpen, dayHigh, dayLow, dayClose)) {
+                regime_.loadTodayRow(regimeDataPath_, today, dayOpen, dayHigh, dayLow, dayClose)) {
             const auto nowUs = std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::system_clock::now().time_since_epoch()).count();
+                    std::chrono::system_clock::now().time_since_epoch())
+                                       .count();
             const uint64_t nowMs = static_cast<uint64_t>(nowUs / 1000);
             currentDayStart_ = (nowMs / 86400000ULL) * 86400000ULL;
             dayOpen_ = dayOpen;
@@ -141,13 +142,12 @@ loger_(config.logPath) {
             dayLow_ = dayLow;
             dayClose_ = dayClose;
             dayActive_ = true;
-            std::cout << "regime: seeded partial day " << today
-                      << " open=" << dayOpen_ << " high=" << dayHigh_
-                      << " low=" << dayLow_ << " close=" << dayClose_ << std::endl;
+            std::cout << "regime: seeded partial day " << today << " open=" << dayOpen_
+                      << " high=" << dayHigh_ << " low=" << dayLow_ << " close=" << dayClose_
+                      << std::endl;
         } else {
             std::cout << "regime: no partial row for today " << today
-                      << "; today's OHLC will start from the first live interval"
-                      << std::endl;
+                      << "; today's OHLC will start from the first live interval" << std::endl;
         }
     }
 }
@@ -170,7 +170,8 @@ void PriceFlowDivergence::setPublicTrade(const PublicTrade &publicTrade) {
 
     std::lock_guard lock(aggregationMutex_);
 
-    const uint64_t intervalStep = static_cast<uint64_t>(static_cast<uint64_t>(config_.intervalSec) * 1000ULL);
+    const uint64_t intervalStep =
+            static_cast<uint64_t>(static_cast<uint64_t>(config_.intervalSec) * 1000ULL);
     const uint64_t intervalStart = (publicTrade.ts / intervalStep) * intervalStep;
 
     if (intervalActive_ && intervalStart < currentIntervalStart_) {
@@ -231,7 +232,8 @@ void PriceFlowDivergence::advanceTime(uint64_t now) {
         return;
     }
 
-    const uint64_t intervalStep = static_cast<uint64_t>(static_cast<uint64_t>(config_.intervalSec) * 1000ULL);
+    const uint64_t intervalStep =
+            static_cast<uint64_t>(static_cast<uint64_t>(config_.intervalSec) * 1000ULL);
     const uint64_t intervalStart = (now / intervalStep) * intervalStep;
     if (intervalStart > currentIntervalStart_) {
         rollInterval();
@@ -334,8 +336,7 @@ void PriceFlowDivergence::rollInterval() {
 
     const bool pzOk = std::isfinite(sigPx_) && sigPx_ >= 1e-9;
     //! Как в research: stdFlow нужен только если intz реально входит в comb.
-    const bool intzOk = config_.intzWeight == 0.0 ||
-            (std::isfinite(stdFlow_) && stdFlow_ >= 1e-9);
+    const bool intzOk = config_.intzWeight == 0.0 || (std::isfinite(stdFlow_) && stdFlow_ >= 1e-9);
     if (!pzOk || !intzOk) {
         checkSignal();
         logData();
@@ -403,16 +404,14 @@ void PriceFlowDivergence::updateVolatilityRegime() {
     if (median > 0.0) {
         volRatio_ = sigPx_ / median;
     }
-    volOk_ = median > 0.0 && volRatio_ >= config_.volRatioMin &&
-            volRatio_ <= config_.volRatioMax;
+    volOk_ = median > 0.0 && volRatio_ >= config_.volRatioMin && volRatio_ <= config_.volRatioMax;
 }
 
 void PriceFlowDivergence::updateRealizedVolatility() {
     //! Как research: при разрыве > 1 часа окно vol24 начинается заново,
     //! чтобы не смешивать доходности до и после gap.
     constexpr uint64_t maxGapMs = 3600ULL * 1000ULL;
-    if (lastVolIntervalStart_ != 0 &&
-            currentIntervalStart_ > lastVolIntervalStart_ + maxGapMs) {
+    if (lastVolIntervalStart_ != 0 && currentIntervalStart_ > lastVolIntervalStart_ + maxGapMs) {
         logRetSeries_.clear();
         retSum_ = 0.0;
         retSumSq_ = 0.0;
@@ -447,8 +446,8 @@ void PriceFlowDivergence::updateRealizedVolatility() {
     }
 
     //! sample std (ddof=1), затем annualized: sqrt(365*24*60).
-    double variance = (retSumSq_ - retSum_ * retSum_ / static_cast<double>(n)) /
-            static_cast<double>(n - 1);
+    double variance =
+            (retSumSq_ - retSum_ * retSum_ / static_cast<double>(n)) / static_cast<double>(n - 1);
     if (variance < 0.0) {
         variance = 0.0;
     }
@@ -537,7 +536,8 @@ void PriceFlowDivergence::updateRsi15(double close) {
     if (!config_.rsiEnabled || !(close > 0.0) || config_.rsiTimeframeMs == 0) {
         return;
     }
-    const uint64_t stepMs = static_cast<uint64_t>(static_cast<uint64_t>(config_.intervalSec) * 1000ULL);
+    const uint64_t stepMs =
+            static_cast<uint64_t>(static_cast<uint64_t>(config_.intervalSec) * 1000ULL);
     if (stepMs == 0) {
         return;
     }

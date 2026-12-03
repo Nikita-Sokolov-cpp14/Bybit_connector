@@ -22,6 +22,7 @@
 #include "json_parser/public_trade_json_parser.h"
 #include "utils/config.h"
 #include "utils/ini_reader.h"
+#include "config_reader/config_reader.h"
 #include "trading_strategy/base_trading_strategy.h"
 
 namespace beast = boost::beast; // from <boost/beast.hpp>
@@ -31,7 +32,7 @@ using tcp = net::ip::tcp; // from <boost/asio/ip/tcp.hpp>
 
 class ConnectionManager {
 public:
-    ConnectionManager();
+    explicit ConnectionManager(const SymbolConfig &config);
     ~ConnectionManager();
 
     void connect();
@@ -52,6 +53,7 @@ public:
     ConnectionManager &operator=(ConnectionManager &&) = delete;
 
 private:
+    const SymbolConfig config_;
     AuthConfig authConfig_;
     ConnectionConfig connectionConfig_;
     net::io_context publicIoc_;

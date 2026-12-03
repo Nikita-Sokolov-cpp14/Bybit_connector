@@ -12,6 +12,7 @@ target_link_libraries(check_place_orders PRIVATE
     websocket_client
     json_parser
     utils
+    config_reader
     loger
 )
 

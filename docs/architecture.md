@@ -56,10 +56,11 @@ flowchart TB
 | `main.cpp` | Создаёт `ImbalanceAndLarge` и `ConnectionManager`, подписывает стратегию, запускает соединения; через 10 с стартует поток стратегии |
 | `ConnectionManager` | Владеет `io_context` и клиентами, хранит разделяемые структуры данных, маршрутизирует колбэки, переподключения, `placeOrder()` |
 | `BaseWebSocketClient` | Асинхронная цепочка resolve → TCP → SSL → WebSocket handshake, подписка, чтение, ping/pong, переподключение |
-| `PublicDataHandler` | Подписка `orderbook.50.BTCUSDT`, `publicTrade.BTCUSDT`; разбор и колбэки |
+| `PublicDataHandler` | Подписка `orderbook.50.<SYMBOL>`, `publicTrade.<SYMBOL>`; разбор и колбэки |
 | `PrivateDataHandler` | Аутентификация; подписки `order`, `execution.fast`, `position`, `wallet` |
 | `OrderSender` | Аутентификация; подписки; отправка `order.create` / `order.cancel` / `order.amend` через lock-free очереди |
 | `json_parser` | Ручной разбор JSON в структуры (`string_view` + `from_chars`) |
+| `config_reader` | `app.ini` + `<SYMBOL>.ini`: инструмент, PFD, RSI, режим, пути логов |
 | `BaseTradingStrategy` | Поток стратегии, condition variable, виртуальные `set*`/`onMarketUpdate()` |
 | `ImbalanceAndLarge` | Две PFD-конфигурации, выбор по режиму, сигнал, вызовы `TradeManager` |
 | `TradeManager` | Состояние сделки, лимит/маркет вход и выход, TP/SL/таймаут, PnL, CSV-логи |
@@ -258,12 +259,12 @@ Ping: клиент отправляет ping, ждёт pong; при отсутс
 
 | Файл | Кто пишет | Содержимое |
 |---|---|---|
-| `log_files/total_signals.csv` | `ImbalanceAndLarge` | `ts`, `mid_price`, `signal_combined` |
-| `log_files/pfd_s1_short.csv` | `PriceFlowDivergence` (S1) | фичи S1: `pz`, `intz`, `comb`, `tr`, RSI, режим, сигнал |
-| `log_files/pfd_f1t3_flat.csv` | `PriceFlowDivergence` (F1) | то же для flat-конфигурации |
-| `log_files/orders.csv` | `TradeManager` | отправка и обновления ордеров, задержка `latency_us` |
-| `log_files/trades.csv` | `TradeManager` | закрытые сделки, PnL, комиссии, причина закрытия |
-| `log_files/aggregated_1s.csv` | `aggregate_public_trades` | 1s-бары public trades |
+| `log_files/<SYMBOL>/total_signals.csv` | `ImbalanceAndLarge` | `ts`, `mid_price`, `signal_combined` |
+| `log_files/<SYMBOL>/pfd_s1_short.csv` | `PriceFlowDivergence` (S1) | фичи S1: `pz`, `intz`, `comb`, `tr`, RSI, режим, сигнал |
+| `log_files/<SYMBOL>/pfd_f1t3_flat.csv` | `PriceFlowDivergence` (F1) | то же для flat-конфигурации |
+| `log_files/<SYMBOL>/orders.csv` | `TradeManager` | отправка и обновления ордеров, задержка `latency_us` |
+| `log_files/<SYMBOL>/trades.csv` | `TradeManager` | закрытые сделки, PnL, комиссии, причина закрытия |
+| `log_files/<SYMBOL>/aggregated_1s.csv` | `aggregate_public_trades` | 1s-бары public trades |
 
 `p999_latency` измеряет время обработки сообщения и печатает перцентили
 (P50…P99.99). Макросы включаются флагом `MEASURE_LATENCY` (в `check_latency.h`
