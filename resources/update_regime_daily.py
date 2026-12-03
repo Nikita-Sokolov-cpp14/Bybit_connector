@@ -10,13 +10,17 @@
      log_files/<SYMBOL>/aggregated_1s.csv и агрегирует их в дневной OHLC.
   4. Если день не найден нигде — печатает ошибку и завершается с кодом 1.
 
+Если файла нет или он пуст, seed строится с нуля: все завершённые дни
+скачиваются с Bybit (или берутся из лога) за диапазон --start .. вчера.
 Текущий (незавершённый) UTC-день добавляется/обновляется из
-log_files/<SYMBOL>/aggregated_1s.csv. C++ использует его только как начало
+log_files/<SYMBOL>/aggregated_1s.csv, если там уже есть данные; иначе файл
+создаётся без сегодняшней строки. C++ использует его только как начало
 сегодняшнего дневного OHLC; в автомат режима день попадает после
 завершения (после 00:00 UTC).
 
 Примеры:
-    python3 resources/update_regime_daily.py
+    python3 resources/update_regime_daily.py        (по умолчанию BTCUSDT)
+    python3 resources/update_regime_daily.py --symbol ETHUSDT
     python3 resources/update_regime_daily.py --as-of 2026-11-27
     python3 resources/update_regime_daily.py --no-api
     python3 resources/update_regime_daily.py --file /tmp/regime.csv --start 2026-11-01
@@ -67,7 +71,11 @@ def fmt_date(value: date) -> str:
 def load_existing(path: Path) -> list[dict]:
     if not path.exists():
         return []
-    frame = pd.read_csv(path)
+    try:
+        frame = pd.read_csv(path)
+    except pd.errors.EmptyDataError:
+        # Пустой файл считаем отсутствующим: его нужно построить с нуля.
+        return []
     required = {"date", "open", "high", "low", "close"}
     if not required.issubset(frame.columns):
         raise ValueError(f"{path}: нужны колонки date,open,high,low,close")
@@ -281,12 +289,15 @@ def main() -> int:
             print(f"WARNING: за текущий день {current_day} нет новых данных в "
                   f"{log_file}; оставлена прежняя строка.", file=sys.stderr)
         else:
+            #! Сегодняшний день ещё может быть пустым в логе. Это не повод
+            #! отказываться создавать/обновлять файл завершёнными днями:
+            #! строка за сегодня появится при следующем запуске, когда лог
+            #! накопит данные.
             print(
-                f"ERROR: за текущий день {current_day} нет данных в "
-                f"{log_file}, и в {path} такой строки нет.",
+                f"WARNING: за текущий день {current_day} нет данных в "
+                f"{log_file}; файл будет создан/обновлён без сегодняшней строки.",
                 file=sys.stderr,
             )
-            return 1
 
     def same_row(a: dict, b: dict) -> bool:
         return all(abs(float(a[k]) - float(b[k])) <= 1e-9
