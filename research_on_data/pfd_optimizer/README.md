@@ -291,8 +291,8 @@ grid: `interval_sec`, `window_size`, `sigma`, `confirm_intervals`, `direction`,
 `trend_filter_mode`, `trend_strength_min`, `vol_window`, `vol_ratio_min/max`,
 `vol24_max`, `take_profit`, `stop_loss`, `max_hold_sec`. Only position sizing
 (`leverage`, `defaultQty`) and execution details (limit offsets, order
-timeouts) are outside the grid. One live rule is not modelled: a repeated
-same-side signal restarts the hold timer (36h in C1).
+timeouts) are outside the grid. The hold timer is fixed from entry; a repeated
+same-side signal is ignored and does not extend it.
 
 Three realized-volatility gates were added to the optimizer:
 

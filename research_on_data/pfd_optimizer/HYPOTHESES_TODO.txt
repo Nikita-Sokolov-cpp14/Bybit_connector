@@ -1140,7 +1140,8 @@ price_source, pz_weight/intz_weight, vol_window, vol_ratio_min/max,
 take_profit, stop_loss, max_hold_sec.
 Вне сетки: leverage, defaultQty (размер позиции), spaceToLimitPrice,
 priceTickSize, wait* (исполнение), OBI/TFI (в live не используются).
-Не моделируется: перезапуск таймера 24ч при повторном same-side сигнале.
+Таймаут фиксирован от входа и не продлевается повторным same-side сигналом
+(как в бэктесте).
 
 22.2. ДОБАВЛЕНО
 ---------------
@@ -1176,7 +1177,7 @@ OOS test 2026-11-02..18 (не отбор, а среднее по всем 256 к
 ------------
 - Зафиксировать vol24<=45-50% и vol1h<=70% как постоянные правила,
   проверить forward/demo 2-4 недели.
-- Добавить в бэктест live-поведение "same-side signal restarts timeout".
+- (Сделано) same-side больше не продлевает таймаут; live совпадает с бэктестом.
 - Пересчитать пороги после накопления 3-6 месяцев 1s данных.
 
 Файлы: config_vol_filters.yaml, pfd_indicator.py, walk_forward.py,

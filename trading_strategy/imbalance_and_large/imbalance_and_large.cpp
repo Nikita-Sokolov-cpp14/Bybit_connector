@@ -165,8 +165,8 @@ void ImbalanceAndLarge::onMarketUpdate() {
     }
 
     //! PFD хранит последний сигнал до следующего пересчёта интервала.
-    //! Без проверки версии onMarketUpdate() (20 мс) открывал бы сделку или
-    //! продлевал её на каждом обновлении стакана.
+    //! Без проверки версии onMarketUpdate() (20 мс) повторно обрабатывал бы
+    //! один и тот же сигнал на каждом обновлении стакана.
     const uint64_t shortVersion = shortPfd_.getSignalVersion();
     const uint64_t flatVersion = flatPfd_.getSignalVersion();
     if (shortVersion == lastShortSignalVersion_ &&

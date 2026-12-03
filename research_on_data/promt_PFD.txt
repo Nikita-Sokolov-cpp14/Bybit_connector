@@ -366,8 +366,8 @@ else: signal = 0
 - Проверено: все параметры индикатора/выхода из settings.h есть в сетке
   (interval, W, sigma, confirm, direction, price_source, pz/intz, vol_window,
   vol_ratio min/max, TP, SL, hold). Вне сетки только leverage/qty и
-  исполнение (лимитные цены, таймауты). Не моделируется перезапуск
-  таймера 24ч при повторном same-side сигнале.
+  исполнение (лимитные цены, таймауты). Таймаут удержания фиксирован
+  от входа; повторный same-side сигнал его не продлевает.
 - Добавлены параметры vol24_max, vol1h_max, volspike_max (0 = off):
   compute_regime_features возвращает vol24/vol1h/volspike,
   compute_signals_from_components блокирует вход выше порога,

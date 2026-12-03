@@ -316,9 +316,7 @@ void TradeManager::makeTrade(const double price, const Side &side, const PfdConf
     }
 
     if (hasOpenTrade()) {
-        if (tradeIsOpen_ && sideIsEqual(side)) {
-            startTrade_ = std::chrono::steady_clock::now();
-        }
+        //! Таймаут фиксируется от входа и не продлевается повторным сигналом.
         return;
     }
 
