@@ -39,7 +39,6 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         target_compile_definitions(config_reader PRIVATE
             HFT_APP_CONFIG_PATH="${HFT_ROOT}/resources/app.ini"
         )
-        set(HFT_AGGREGATED_1S_PATH_DEF "${HFT_ROOT}/log_files/aggregated_1s.csv")
     endif()
 endif()
 
@@ -62,9 +61,3 @@ target_link_libraries(aggregate_public_trades PRIVATE
 target_include_directories(aggregate_public_trades PRIVATE
     ${HFT_ROOT}
 )
-
-if(HFT_AGGREGATED_1S_PATH_DEF)
-    target_compile_definitions(aggregate_public_trades PRIVATE
-        HFT_AGGREGATED_1S_PATH="${HFT_AGGREGATED_1S_PATH_DEF}"
-    )
-endif()

@@ -16,9 +16,10 @@ JSON-сообщения и функции `checkLatency()` / `checkParsing()`, �
 
 ## 2. aggregate_public_trades
 
-Собирает `publicTrade.<SYMBOL>` (пара из `resources/app.ini`) и пишет
-1-секундные бары в `../log_files/<SYMBOL>/aggregated_1s.csv`
-(относительно рабочей директории).
+Собирает `publicTrade.<SYMBOL>` по всем парам из `resources/app.ini` и
+дописывает 1-секундные бары в `../log_files/<SYMBOL>/aggregated_1s.csv`
+(относительно рабочей директории). Существующие файлы не перезаписываются:
+используется режим append, заголовок пишется только в новый/пустой файл.
 
 ```bash
 cd build
@@ -30,6 +31,7 @@ cd build
 
 - `AggregationStrategy` наследует `BaseTradingStrategy`, но игнорирует стакан,
   ордера и позиции;
+- на каждый символ создаётся свой `PublicTradeAggregator` и свой CSV-логгер;
 - `PublicTradeAggregator` группирует сделки по секунде UTC;
 - по `SIGINT`/`SIGTERM` выставляется флаг остановки, после выхода из цикла
   вызывается `flushAll()`.

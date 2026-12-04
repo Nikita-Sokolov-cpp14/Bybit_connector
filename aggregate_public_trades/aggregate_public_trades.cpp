@@ -13,12 +13,16 @@
 #include <cmath>
 #include <csignal>
 #include <cstdio>
+#include <exception>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -128,6 +132,8 @@ struct SecondBar {
 class PublicTradeAggregator {
 public:
     explicit PublicTradeAggregator(const std::string &path) :
+    // append=true: не перезаписываем существующий aggregated_1s.csv,
+    // а только дописываем новые 1-секундные бары.
     loger_(path, true, true) {
         if (loger_.isEmptyAtOpen()) {
             loger_.recordValue("ts");
@@ -222,15 +228,29 @@ private:
 
 class AggregationStrategy : public BaseTradingStrategy {
 public:
-    explicit AggregationStrategy(const std::string &logPath) :
-    aggregator_(logPath) {
+    explicit AggregationStrategy(const std::vector<SymbolConfig> &configs) {
+        for (const SymbolConfig &config : configs) {
+            try {
+                auto aggregator =
+                        std::make_unique<PublicTradeAggregator>(config.aggregated1sLogPath);
+                aggregators_.emplace(config.symbol, std::move(aggregator));
+                activeConfigs_.push_back(config);
+            } catch (const std::exception &e) {
+                std::cerr << "WARNING: aggregate " << config.symbol << " skipped: " << e.what()
+                          << std::endl;
+            }
+        }
     }
 
     void setOrderbook(const std::string &, const OrderBook &) override {
     }
 
-    void setPublicTradeData(const std::string &, const PublicTrade &publicTrade) override {
-        aggregator_.add(publicTrade);
+    void setPublicTradeData(const std::string &symbol, const PublicTrade &publicTrade) override {
+        const auto it = aggregators_.find(symbol);
+        if (it == aggregators_.end()) {
+            return;
+        }
+        it->second->add(publicTrade);
     }
 
     void setOrder(const std::string &, const OrderHFT &) override {
@@ -243,11 +263,19 @@ public:
     }
 
     void flush() {
-        aggregator_.flushAll();
+        for (auto &[symbol, aggregator] : aggregators_) {
+            (void)symbol;
+            aggregator->flushAll();
+        }
+    }
+
+    const std::vector<SymbolConfig> &activeConfigs() const {
+        return activeConfigs_;
     }
 
 private:
-    PublicTradeAggregator aggregator_;
+    std::unordered_map<std::string, std::unique_ptr<PublicTradeAggregator> > aggregators_;
+    std::vector<SymbolConfig> activeConfigs_;
 };
 
 } // namespace
@@ -260,17 +288,41 @@ int runAggregatePublicTrades() {
     std::signal(SIGTERM, handleSignal);
 #endif
 
-    const TradingConfig config = readTradingConfig();
-    std::cout << "Trading symbol: " << config.symbol.symbol << std::endl;
+    const AppConfig appConfig = readAppConfig();
+    std::vector<SymbolConfig> configs;
+    for (const std::string &symbol : appConfig.symbols) {
+        try {
+            configs.push_back(readSymbolConfig(appConfig, symbol));
+        } catch (const std::exception &e) {
+            std::cerr << "WARNING: aggregate " << symbol << " skipped: " << e.what() << std::endl;
+        }
+    }
+    if (configs.empty()) {
+        std::cerr << "FATAL: no valid symbol configs" << std::endl;
+        return 1;
+    }
 
-    AggregationStrategy strategy(config.symbol.aggregated1sLogPath);
-    const std::vector<SymbolConfig> configs {config.symbol};
+    AggregationStrategy strategy(configs);
+    const std::vector<SymbolConfig> &activeConfigs = strategy.activeConfigs();
+    if (activeConfigs.empty()) {
+        std::cerr << "FATAL: no symbols to aggregate" << std::endl;
+        return 1;
+    }
+
+    std::cout << "Logging public trades for:";
+    for (const SymbolConfig &config : activeConfigs) {
+        std::cout << " " << config.symbol;
+    }
+    std::cout << std::endl;
+    for (const SymbolConfig &config : activeConfigs) {
+        std::cout << "  " << config.symbol << " -> " << config.aggregated1sLogPath << std::endl;
+    }
+
     {
-        ConnectionManager connectionManager(configs);
+        ConnectionManager connectionManager(activeConfigs);
         connectionManager.subscribeStrategy(&strategy);
         connectionManager.connect();
 
-        std::cout << "Logging public trades to " << config.symbol.aggregated1sLogPath << std::endl;
         std::cout << "Press Ctrl+C to stop." << std::endl;
 
         while (!stopRequested.load()) {
