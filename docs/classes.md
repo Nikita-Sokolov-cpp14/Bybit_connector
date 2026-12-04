@@ -105,7 +105,7 @@ classDiagram
         -map secondBars_
         -circular_buffer priceSeries_
         -circular_buffer flowSeries_
-        -Rsi14 rsi15_
+        -Rsi14 rsi_
         -RegimeEma regime_
         +setPublicTrade(PublicTrade)
         +advanceTime(now)

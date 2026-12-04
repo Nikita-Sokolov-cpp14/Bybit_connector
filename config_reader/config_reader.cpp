@@ -177,6 +177,18 @@ PfdConfig readPfdProfile(const pt::ptree &root, const std::string &sectionName,
         throw std::runtime_error("config_reader: invalid RSI settings in [" + sectionName + "]");
     }
 
+    //! RSI строится только по закрытым барам. Бар RSI должен состоять из
+    //! целого числа PFD-интервалов, иначе граница никогда не совпадёт.
+    if (config.rsiEnabled) {
+        const int64_t intervalMs = static_cast<int64_t>(config.intervalSec) * 1000;
+        if (config.rsiTimeframeMs < intervalMs || config.rsiTimeframeMs % intervalMs != 0) {
+            throw std::runtime_error(
+                    "config_reader: [RSI].timeframeMs=" + std::to_string(config.rsiTimeframeMs) +
+                    " must be a multiple of PFD intervalSec*1000=" + std::to_string(intervalMs) +
+                    " for [" + sectionName + "]");
+        }
+    }
+
     return config;
 }
 

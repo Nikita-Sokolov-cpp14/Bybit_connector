@@ -63,6 +63,7 @@ struct PfdConfig {
     bool rsiEnabled;
     int rsiPeriod;
     double rsiThreshold;
+    //! Таймфрейм RSI в мс. Должен быть кратен intervalSec * 1000.
     int rsiTimeframeMs;
 
     PfdRegimeGate regimeGate;

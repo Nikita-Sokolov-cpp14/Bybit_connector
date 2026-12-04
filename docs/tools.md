@@ -121,7 +121,7 @@ order.create/cancel/amend), которые парсятся и проверяю�
 
 Фичи индикатора по закрытым интервалам:
 `ts`, `mid_price` (VWAP последней секунды), `pz`, `intz`, `comb`, `tr`, `sig_px`,
-`std_flow`, `vol_ratio`, `vol24`, `rsi15`, `regime`, `signal`.
+`std_flow`, `vol_ratio`, `vol24`, `rsi`, `regime`, `signal`.
 
 `signal`: `0` — Unknown, `1` — Buy, `2` — Sell.
 

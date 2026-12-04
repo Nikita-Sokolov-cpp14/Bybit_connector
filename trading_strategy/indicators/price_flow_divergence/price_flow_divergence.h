@@ -115,8 +115,8 @@ private:
     //! EMA цены интервалов для trend-фильтра.
     double ema_;
     bool emaInitialized_;
-    //! RSI(14) на закрытых 15m-барах.
-    Rsi14 rsi15_;
+    //! RSI(period) на закрытых барах rsiTimeframeMs.
+    Rsi14 rsi_;
     //! Дневной режим ema_20_100_c3.
     RegimeEma regime_;
     //! Агрегация текущего UTC-дня для режима.
@@ -156,7 +156,7 @@ private:
     void updateVolatilityRegime();
     void updateRealizedVolatility();
     void updateTrendEma();
-    void updateRsi15(double close);
+    void updateRsi(double close);
     void updateDailyRegime(double open, double high, double low, double close);
     bool trendAllows(Side side) const;
     bool directionAllows(Side side) const;

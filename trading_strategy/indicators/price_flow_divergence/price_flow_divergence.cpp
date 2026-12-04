@@ -63,7 +63,7 @@ vol24Ok_(false),
 lastVolIntervalStart_(0),
 ema_(0.0),
 emaInitialized_(false),
-rsi15_(config.rsiPeriod),
+rsi_(config.rsiPeriod),
 regime_(),
 currentDayStart_(0),
 dayOpen_(0.0),
@@ -95,7 +95,8 @@ loger_(config.logPath) {
     loger_.recordValue("std_flow");
     loger_.recordValue("vol_ratio");
     loger_.recordValue("vol24");
-    loger_.recordValue("rsi15");
+    //! RSI на закрытых барах timeframe из [RSI].timeframeMs.
+    loger_.recordValue("rsi");
     loger_.recordValue("regime");
     loger_.recordValue("signal");
     loger_.endStr();
@@ -294,7 +295,7 @@ void PriceFlowDivergence::rollInterval() {
     updateRealizedVolatility();
     updateTrendEma();
     updateDailyRegime(intervalOpen, intervalHigh, intervalLow, intervalClose);
-    updateRsi15(intervalClose);
+    updateRsi(intervalClose);
 
     tr_ = 0.0;
     sigPx_ = 0.0;
@@ -532,7 +533,7 @@ void PriceFlowDivergence::updateDailyRegime(double open, double high, double low
     dayClose_ = close;
 }
 
-void PriceFlowDivergence::updateRsi15(double close) {
+void PriceFlowDivergence::updateRsi(double close) {
     if (!config_.rsiEnabled || !(close > 0.0) || config_.rsiTimeframeMs == 0) {
         return;
     }
@@ -541,10 +542,10 @@ void PriceFlowDivergence::updateRsi15(double close) {
     if (stepMs == 0) {
         return;
     }
-    //! 15m-бар закрывается, когда конец текущего интервала совпадает
-    //! с границей 15m. RSI кормим только закрытыми барами.
+    //! RSI-бар закрывается, когда конец текущего интервала совпадает
+    //! с границей rsiTimeframeMs. RSI кормим только закрытыми барами.
     if ((currentIntervalStart_ + stepMs) % config_.rsiTimeframeMs == 0) {
-        rsi15_.onBarClose(close);
+        rsi_.onBarClose(close);
     }
 }
 
@@ -595,7 +596,7 @@ void PriceFlowDivergence::checkSignal() {
     }
 
     //! RSI(14) на последнем закрытом 15m-баре: вход только при RSI < threshold.
-    if (config_.rsiEnabled && !rsi15_.allowsEntryBelow(config_.rsiThreshold)) {
+    if (config_.rsiEnabled && !rsi_.allowsEntryBelow(config_.rsiThreshold)) {
         confirmedSignal = Side_Unknown;
     }
 
@@ -641,7 +642,7 @@ void PriceFlowDivergence::logData() {
     loger_.recordValue(stdFlow_);
     loger_.recordValue(volRatio_);
     loger_.recordValue(vol24_);
-    loger_.recordValue(rsi15_.value());
+    loger_.recordValue(rsi_.value());
     loger_.recordValue(regime_.activeState());
     loger_.recordValue(static_cast<int>(signal_.load()));
     loger_.endStr();

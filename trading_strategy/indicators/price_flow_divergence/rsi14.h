@@ -12,11 +12,14 @@
  *   первое delta задаёт начальные avg_gain/avg_loss.
  *
  * Значение готово после 14 delta (15 баров).
- * Кормить только закрытыми 15m-барами.
+ * Кормить только закрытыми барами выбранного таймфрейма
+ * (например, 5m или 15m; задаётся в [RSI].timeframeMs).
  */
 class Rsi14 {
 public:
-    explicit Rsi14(int period = 14) : period_(period > 0 ? period : 14) {}
+    explicit Rsi14(int period = 14) :
+    period_(period > 0 ? period : 14) {
+    }
 
     void onBarClose(double close) {
         if (!hasPrev_) {
