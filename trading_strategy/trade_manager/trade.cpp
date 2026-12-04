@@ -19,9 +19,14 @@ uint64_t nowMicroseconds() {
                                          .count());
 }
 
-//! Уникальная база для tradeNumber в рамках процесса и между перезапусками.
-//! Атомарный счётчик защищает от двух Trade, созданных в одну микросекунду.
-uint64_t nextTradeNumberSeed() {
+//! Глобальные атомарные счётчики на процесс. Нужны, чтобы orderLinkId и
+//! reqId оставались уникальными при нескольких символах в одном процессе.
+uint64_t allocateTradeNumber() {
+    static std::atomic<uint64_t> counter {nowMicroseconds()};
+    return counter.fetch_add(1, std::memory_order_relaxed);
+}
+
+uint64_t allocateWsRequestId() {
     static std::atomic<uint64_t> counter {nowMicroseconds()};
     return counter.fetch_add(1, std::memory_order_relaxed);
 }
@@ -30,9 +35,7 @@ uint64_t nextTradeNumberSeed() {
 
 Trade::Trade(const InstrumentConfig &instrument) :
 orderSender(),
-tradeNumber(nextTradeNumberSeed()),
 currentTradeNumber(0),
-nextWsRequestId(nowMicroseconds()),
 takeProfitPrice(0.0),
 stopLossPrice(0.0),
 orderIsPlaced(false),
@@ -73,8 +76,7 @@ void Trade::clearStatuses() {
 }
 
 bool Trade::makeTradeByLimitOrder(const double price, const Side &side) {
-    currentTradeNumber = tradeNumber;
-    tradeNumber++;
+    currentTradeNumber = allocateTradeNumber();
     ordersStatus.clear();
 
     openLimitOrder.typeOrderRequest = TypeOrderRequest_New;
@@ -217,7 +219,7 @@ Trade::OrderType Trade::getOrderType(const uint64_t orderLinkId) {
 }
 
 uint64_t Trade::makeWsRequestId() {
-    return nextWsRequestId++;
+    return allocateWsRequestId();
 }
 
 uint64_t Trade::makeReqId(const OrderType &orderType) {

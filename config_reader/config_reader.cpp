@@ -121,6 +121,12 @@ PfdRegimeGate parseRegimeGate(const std::string &value) {
     if (lowered == "flat") {
         return PfdRegimeGate::Flat;
     }
+    if (lowered == "long") {
+        return PfdRegimeGate::Long;
+    }
+    if (lowered == "rebound") {
+        return PfdRegimeGate::Rebound;
+    }
     return PfdRegimeGate::None;
 }
 
@@ -212,8 +218,10 @@ AppConfig readAppConfig(const std::string &path) {
 
     app.symbols = splitSymbols(readString(section, "symbols", ""));
     const std::string singleSymbol = normalizeSymbol(readString(section, "symbol", ""));
-    if (!singleSymbol.empty() &&
-            std::find(app.symbols.begin(), app.symbols.end(), singleSymbol) == app.symbols.end()) {
+    if (!singleSymbol.empty()) {
+        //! symbol задаёт активную пару, даже если она уже есть в symbols.
+        app.symbols.erase(std::remove(app.symbols.begin(), app.symbols.end(), singleSymbol),
+                app.symbols.end());
         app.symbols.insert(app.symbols.begin(), singleSymbol);
     }
     if (app.symbols.empty()) {
@@ -284,10 +292,20 @@ SymbolConfig readSymbolConfig(const AppConfig &app, const std::string &symbolVal
     config.tradesLogPath = joinPath(config.logDir, "trades.csv");
     config.aggregated1sLogPath = joinPath(config.logDir, "aggregated_1s.csv");
 
-    config.shortPfd =
-            readPfdProfile(root, "PFD_S1_SHORT", config.rsi, config.logDir, "pfd_s1_short.csv");
-    config.flatPfd =
-            readPfdProfile(root, "PFD_F1T3_FLAT", config.rsi, config.logDir, "pfd_f1t3_flat.csv");
+    //! Все секции [PFD_*] — профили индикатора. Так для разных пар можно
+    //! задавать не только short/flat, но и long/rebound.
+    for (const auto &entry : root) {
+        const std::string &sectionName = entry.first;
+        if (sectionName.rfind("PFD_", 0) != 0) {
+            continue;
+        }
+        const std::string defaultLogFile = "pfd_" + sectionName.substr(4) + ".csv";
+        config.pfdProfiles.push_back(
+                readPfdProfile(root, sectionName, config.rsi, config.logDir, defaultLogFile));
+    }
+    if (config.pfdProfiles.empty()) {
+        throw std::runtime_error("config_reader: no [PFD_*] profiles for " + config.symbol);
+    }
 
     if (config.instrument.priceTickSize <= 0.0) {
         throw std::runtime_error(

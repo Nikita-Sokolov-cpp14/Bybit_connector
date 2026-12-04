@@ -1,4 +1,6 @@
+#include <exception>
 #include <iostream>
+#include <vector>
 
 #include "connection_manager/connection_manager.h"
 #include "config_reader/config_reader.h"
@@ -24,12 +26,34 @@ int main() {
     try {
         std::cout << "start" << std::endl;
 
-        const TradingConfig config = readTradingConfig();
-        std::cout << "Trading symbol: " << config.symbol.symbol
-                  << " (config: " << config.symbol.configPath << ")" << std::endl;
+        const AppConfig appConfig = readAppConfig();
+        std::vector<SymbolConfig> configs;
+        for (const std::string &symbol : appConfig.symbols) {
+            try {
+                configs.push_back(readSymbolConfig(appConfig, symbol));
+            } catch (const std::exception &e) {
+                std::cerr << "WARNING: symbol " << symbol << " skipped: " << e.what() << std::endl;
+            }
+        }
+        if (configs.empty()) {
+            std::cerr << "FATAL: no valid symbol configs" << std::endl;
+            return 1;
+        }
 
-        ImbalanceAndLarge strategy(config.symbol);
-        ConnectionManager connectionManager(config.symbol);
+        ImbalanceAndLarge strategy(configs);
+        const std::vector<SymbolConfig> &activeConfigs = strategy.activeConfigs();
+        if (activeConfigs.empty()) {
+            std::cerr << "FATAL: no symbols with valid regime data" << std::endl;
+            return 1;
+        }
+
+        std::cout << "Trading symbols:";
+        for (const SymbolConfig &config : activeConfigs) {
+            std::cout << " " << config.symbol;
+        }
+        std::cout << std::endl;
+
+        ConnectionManager connectionManager(activeConfigs);
         connectionManager.subscribeStrategy(&strategy);
 
         connectionManager.connect();

@@ -14,9 +14,7 @@ void BaseTradingStrategy::start() {
 
 void BaseTradingStrategy::stop() {
     running_ = false;
-    {
-        std::lock_guard lock(dataMutex_);
-    }
+    { std::lock_guard lock(dataMutex_); }
     dataCV_.notify_all();
     if (strategyThread_ && strategyThread_->joinable()) {
         strategyThread_->join();
@@ -29,10 +27,6 @@ void BaseTradingStrategy::notifyNewData() {
         newData_.store(true);
     }
     dataCV_.notify_all();
-}
-
-void BaseTradingStrategy::setOrderSender(Trade::OrderSender orderSender) {
-    tradeManager_.setOrderSender(orderSender);
 }
 
 void BaseTradingStrategy::work() {

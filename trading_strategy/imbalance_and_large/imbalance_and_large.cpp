@@ -1,92 +1,101 @@
 #include "imbalance_and_large.h"
 
-#include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <stdexcept>
 #include <utility>
 
 #include "data_structures/public_trade.h"
 
-ImbalanceAndLarge::ImbalanceAndLarge(const SymbolConfig &config) :
-BaseTradingStrategy(config),
-disbalanceAverage_(0),
-orderbookIsUpdate_(false),
-publicTradeIsUpdate_(false),
-needCheckCurPrice_(false),
-orderIsUpdate_(false),
-midPrices_(config.strategy.historyMidPriceSize),
-publicTrades_(config.strategy.historyPublicTradeSize),
-currentBestAskPrice_(0.0),
-currentBestBidPrice_(0.0),
-currentMidPrice_(0.0),
-// signalTfi_(std::nullopt),
-// signalObi_(std::nullopt),
-signalTotal_(std::nullopt),
-shortPfd_(config.shortPfd, config.regime.dataPath),
-flatPfd_(config.flatPfd, config.regime.dataPath),
-// orderBookImbalance_(),
-// tradeFlowImbalance_(),
-loger_(config.totalSignalsLogPath) {
-    loger_.recordValue("ts");
-    loger_.recordValue("mid_price");
-    // loger_.recordValue("signal_obi");
-    // loger_.recordValue("signal_tfi");
-    loger_.recordValue("signal_combined");
-    loger_.endStr();
+ImbalanceAndLarge::ImbalanceAndLarge(std::vector<SymbolConfig> configs) {
+    for (SymbolConfig &config : configs) {
+        auto runtime = std::make_unique<SymbolRuntime>();
+        runtime->config = std::move(config);
+        const std::string symbol = runtime->config.symbol;
+
+        try {
+            if (runtime->config.pfdProfiles.empty()) {
+                throw std::runtime_error("no [PFD_*] profiles");
+            }
+
+            runtime->pfds.reserve(runtime->config.pfdProfiles.size());
+            for (const PfdConfig &pfdConfig : runtime->config.pfdProfiles) {
+                PfdRuntime pfdRuntime;
+                pfdRuntime.config = pfdConfig;
+                pfdRuntime.pfd = std::make_unique<PriceFlowDivergence>(pfdConfig,
+                        runtime->config.regime.dataPath);
+                runtime->pfds.push_back(std::move(pfdRuntime));
+            }
+
+            runtime->tradeManager = std::make_unique<TradeManager>(runtime->config, true);
+
+            runtime->totalLogger = std::make_unique<Logger>(runtime->config.totalSignalsLogPath);
+            runtime->totalLogger->recordValue("ts");
+            runtime->totalLogger->recordValue("mid_price");
+            runtime->totalLogger->recordValue("signal_combined");
+            runtime->totalLogger->endStr();
+        } catch (const std::exception &e) {
+            //! Изоляция ошибок: один символ с плохим seed/конфигом не должен
+            //! останавливать остальные пары.
+            std::cerr << "WARNING: symbol " << symbol << " skipped: " << e.what() << std::endl;
+            continue;
+        }
+
+        activeConfigs_.push_back(runtime->config);
+        runtimes_.emplace(symbol, std::move(runtime));
+    }
+
+    if (runtimes_.empty()) {
+        std::cerr << "WARNING: no symbols initialized" << std::endl;
+    }
 }
 
 ImbalanceAndLarge::~ImbalanceAndLarge() {
     stop();
 }
 
-void ImbalanceAndLarge::setOrderbook(const OrderBook &orderbook) {
-    if (orderbook.asks.empty() || orderbook.bids.empty()) {
+ImbalanceAndLarge::SymbolRuntime *ImbalanceAndLarge::findRuntime(const std::string &symbol) {
+    const auto it = runtimes_.find(symbol);
+    return it == runtimes_.end() ? nullptr : it->second.get();
+}
+
+void ImbalanceAndLarge::setOrderbook(const std::string &symbol, const OrderBook &orderbook) {
+    SymbolRuntime *runtime = findRuntime(symbol);
+    if (runtime == nullptr || orderbook.asks.empty() || orderbook.bids.empty()) {
         return;
     }
 
-    // orderBookImbalance_.setOrderbook(orderbook);
-    currentMidPrice_.store((orderbook.asks.begin()->first + orderbook.bids.begin()->first) / 2.0);
-    currentBestAskPrice_.store(orderbook.asks.begin()->first);
-    currentBestBidPrice_.store(orderbook.bids.begin()->first);
-    midPrices_.push_back(currentMidPrice_.load());
-    // tradeFlowImbalance_.setMidPrice(currentMidPrice_.load());
-    //! Цена PFD берётся только из publicTrade (last-second VWAP). Здесь
-    //! передаём только часы для закрытия фиксированного UTC-интервала.
+    runtime->midPrice.store((orderbook.asks.begin()->first + orderbook.bids.begin()->first) / 2.0);
+    runtime->bestAsk.store(orderbook.asks.begin()->first);
+    runtime->bestBid.store(orderbook.bids.begin()->first);
+
     const uint64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch())
                                  .count();
-    shortPfd_.advanceTime(now);
-    flatPfd_.advanceTime(now);
-
-    needCheckCurPrice_.store(true);
+    for (PfdRuntime &pfdRuntime : runtime->pfds) {
+        pfdRuntime.pfd->advanceTime(now);
+    }
 
     notifyNewData();
 }
 
-void ImbalanceAndLarge::setPublicTradeData(const PublicTrade &publicTrade) {
-    // tradeFlowImbalance_.setPublicTrade(publicTrade);
-    shortPfd_.setPublicTrade(publicTrade);
-    flatPfd_.setPublicTrade(publicTrade);
-    //! TODO: После этой опреации у publicTrade больше нет данных.
-    //! TODO: Нужно успеть обработать обновление сделок до прихода новых.
-    // Предполагается, что onMarketUpdate работает меньше 1 мс. За это время новая
-    // информация не поступит.
-    // publicTrades_.push_back(std::move(publicTradeData));
-    publicTradeIsUpdate_.store(true);
+void ImbalanceAndLarge::setPublicTradeData(const std::string &symbol,
+        const PublicTrade &publicTrade) {
+    SymbolRuntime *runtime = findRuntime(symbol);
+    if (runtime == nullptr) {
+        return;
+    }
+
+    for (PfdRuntime &pfdRuntime : runtime->pfds) {
+        pfdRuntime.pfd->setPublicTrade(publicTrade);
+    }
+
     notifyNewData();
 }
 
-void ImbalanceAndLarge::setOrder(const OrderHFT &order) {
-    // std::cout << "ImbalanceAndLarge::setOrder" << std::endl;
-    // std::cout << "id " << order.id << std::endl;
-    // std::cout << "orderLinkId " << order.orderLinkId << std::endl;
-    // std::cout << "side " << order.side << std::endl;
-    // std::cout << "orderStatus " << order.orderStatus << std::endl;
-    // std::cout << "orderType " << order.orderType << std::endl;
-    // std::cout << "price " << order.price << std::endl;
-    // std::cout << "qty " << order.qty << std::endl;
-
+void ImbalanceAndLarge::setOrder(const std::string &symbol, const OrderHFT &order) {
     OrderEvent orderEvent;
+    orderEvent.symbol = symbol.empty() ? std::string(order.symbol) : symbol;
     orderEvent.orderLinkId = std::string(order.orderLinkId);
     orderEvent.orderId = std::string(order.orderId);
     orderEvent.side = order.side;
@@ -107,8 +116,13 @@ void ImbalanceAndLarge::setOrder(const OrderHFT &order) {
         orderQueue_.push_back(std::move(orderEvent));
     }
 
-    orderIsUpdate_.store(true);
     notifyNewData();
+}
+
+void ImbalanceAndLarge::setPosition(const std::string &symbol, const PositionHFT &position) {
+    //! TODO: позиции пока не используются в торговой логике.
+    (void)symbol;
+    (void)position;
 }
 
 void ImbalanceAndLarge::setOrderRequestResult(const OrderRequestResult &result) {
@@ -120,6 +134,13 @@ void ImbalanceAndLarge::setOrderRequestResult(const OrderRequestResult &result) 
     notifyNewData();
 }
 
+void ImbalanceAndLarge::setOrderSender(Trade::OrderSender orderSender) {
+    for (auto &[symbol, runtime] : runtimes_) {
+        (void)symbol;
+        runtime->tradeManager->setOrderSender(orderSender);
+    }
+}
+
 void ImbalanceAndLarge::drainOrderRequestResults() {
     std::vector<OrderRequestResult> results;
     {
@@ -128,7 +149,13 @@ void ImbalanceAndLarge::drainOrderRequestResults() {
     }
 
     for (const OrderRequestResult &result : results) {
-        tradeManager_.onOrderRequestResult(result);
+        const std::string symbol(result.request.symbol);
+        SymbolRuntime *runtime = findRuntime(symbol);
+        if (runtime == nullptr) {
+            std::cerr << "WARNING: order result for inactive symbol " << symbol << std::endl;
+            continue;
+        }
+        runtime->tradeManager->onOrderRequestResult(result);
     }
 }
 
@@ -140,128 +167,70 @@ void ImbalanceAndLarge::drainOrderUpdates() {
     }
 
     for (const OrderEvent &event : events) {
-        tradeManager_.setOrder(event);
+        SymbolRuntime *runtime = findRuntime(event.symbol);
+        if (runtime == nullptr) {
+            std::cerr << "WARNING: order update for inactive symbol " << event.symbol << std::endl;
+            continue;
+        }
+        runtime->tradeManager->setOrder(event);
     }
-}
-
-void ImbalanceAndLarge::setPosition(const PositionHFT &position) {
-    // std::cout << "ImbalanceAndLarge::setPosition" << std::endl;
-    // std::cout << "id " << position.id << std::endl;
-    // std::cout << "side " << position.side << std::endl;
-    // std::cout << "size " << position.size << std::endl;
-    // newData_.store(true);
-    // tradeManager_.setPosition(position);
 }
 
 void ImbalanceAndLarge::onMarketUpdate() {
     //! Сначала применяем подтверждения ордеров, затем проверяем TP/SL и только
-    //! после этого рассматриваем новый сигнал. Так checkCurrentPrice() реально
-    //! вызывается каждые ~20 мс, а не только при появлении сигнала.
+    //! после этого рассматриваем новые сигналы. Так checkCurrentPrice() реально
+    //! вызывается на каждом обновлении стакана.
     drainOrderRequestResults();
     drainOrderUpdates();
 
-    const double midPrice = currentMidPrice_.load();
-    if (midPrice > 0.0) {
-        tradeManager_.checkCurrentPrice(midPrice);
+    for (auto &[symbol, runtimePtr] : runtimes_) {
+        (void)symbol;
+        SymbolRuntime &runtime = *runtimePtr;
+
+        const double midPrice = runtime.midPrice.load();
+        if (midPrice > 0.0) {
+            runtime.tradeManager->checkCurrentPrice(midPrice);
+        }
+
+        const double bestBid = runtime.bestBid.load();
+        const double bestAsk = runtime.bestAsk.load();
+        if (bestBid <= 0.0 || bestAsk <= 0.0) {
+            continue;
+        }
+
+        //! PFD хранит последний сигнал до следующего пересчёта интервала.
+        //! Проверяем версию, чтобы не обрабатывать один и тот же сигнал на
+        //! каждом обновлении стакана.
+        for (PfdRuntime &pfdRuntime : runtime.pfds) {
+            const uint64_t version = pfdRuntime.pfd->getSignalVersion();
+            if (version == pfdRuntime.lastSignalVersion) {
+                continue;
+            }
+            pfdRuntime.lastSignalVersion = version;
+
+            if (!pfdRuntime.pfd->isRegimeAllowed()) {
+                continue;
+            }
+
+            const Side signal = pfdRuntime.pfd->getSignal();
+            if (signal != Side_Unknown && runtime.totalLogger) {
+                runtime.totalLogger->recordValue(
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::system_clock::now().time_since_epoch())
+                                .count());
+                runtime.totalLogger->recordValue(midPrice);
+                runtime.totalLogger->recordValue(signal);
+                runtime.totalLogger->endStr();
+            }
+
+            if (signal == Side_Buy) {
+                runtime.tradeManager->makeTrade(bestAsk, Side_Buy, pfdRuntime.pfd->config());
+                break;
+            }
+            if (signal == Side_Sell) {
+                runtime.tradeManager->makeTrade(bestBid, Side_Sell, pfdRuntime.pfd->config());
+                break;
+            }
+        }
     }
-
-    //! PFD хранит последний сигнал до следующего пересчёта интервала.
-    //! Без проверки версии onMarketUpdate() (20 мс) повторно обрабатывал бы
-    //! один и тот же сигнал на каждом обновлении стакана.
-    const uint64_t shortVersion = shortPfd_.getSignalVersion();
-    const uint64_t flatVersion = flatPfd_.getSignalVersion();
-    if (shortVersion == lastShortSignalVersion_ && flatVersion == lastFlatSignalVersion_) {
-        return;
-    }
-    lastShortSignalVersion_ = shortVersion;
-    lastFlatSignalVersion_ = flatVersion;
-
-    //! Конфигурация выбирается по текущему дневному режиму.
-    const PfdConfig *activeConfig = nullptr;
-    signalPfd_.reset();
-    if (shortPfd_.isRegimeShort()) {
-        signalPfd_ = shortPfd_.getSignal();
-        activeConfig = &shortPfd_.config();
-    } else if (flatPfd_.isRegimeFlat()) {
-        signalPfd_ = flatPfd_.getSignal();
-        activeConfig = &flatPfd_.config();
-    }
-
-    checkSignalTotal();
-    // logData();
-    if (!signalTotal_.has_value() || activeConfig == nullptr) {
-        return;
-    }
-
-    if (signalTotal_.value() == Side_Buy) {
-        tradeManager_.makeTrade(currentBestAskPrice_, Side_Buy, *activeConfig);
-    } else {
-        tradeManager_.makeTrade(currentBestBidPrice_, Side_Sell, *activeConfig);
-    }
-
-    // if (signalDisbalance_.has_value() && signalTrade_.has_value() &&
-    //         countSignal_.load() >= settings::countSignal) {
-    //     if (signalDisbalance_.value() == Side_Buy && signalTrade_.value() == Side_Buy) {
-    //         tradeManager_.makeTrade(currentBestBidPrice_, Side_Buy);
-    //         signalTotal_ = Side_Buy;
-    //     } else if (signalDisbalance_.value() == Side_Sell && signalTrade_.value() == Side_Sell) {
-    //         tradeManager_.makeTrade(currentBestAskPrice_, Side_Sell);
-    //         signalTotal_ = Side_Sell;
-    //     } else {
-    //         countSignal_.store(0);
-    //         signalTotal_ = std::nullopt;
-    //     }
-    // } else {
-    //     signalTotal_ = std::nullopt;
-    // }
-
-    //! TODO: Если встретился противоположный сигнал.
-    // Подумать - закрывать только по противоположному дисбалансу или по полному противоположному сигналу?
-    // if (signalDisbalance_.has_value()) {
-    //     tradeManager_.checkInverseSignal(signalDisbalance_.value());
-    // }
-    //! TODO: Здесь закрытие по полному противоположному сигналу.
-    //! TODO: Пока противоположный сигнал никак не учитываем
-    // if (signalInverseDisbalance_.has_value() &&
-    //         countInverseSignal_.load() >= settings::countInverseSignal) {
-    //     tradeManager_.checkInverseSignal(signalInverseDisbalance_.value());
-    // }
-
-    // if (signalDisbalance_.has_value() && countSignal_.load() >= settings::countSignal) {
-    //     tradeManager_.checkInverseSignal(signalDisbalance_.value());
-    // }
-    // if (tradeManager_.hasOpenTrade() && signalTotal_.has_value()) {
-    //     tradeManager_.checkInverseSignal(signalTotal_.value());
-    // }
-}
-
-void ImbalanceAndLarge::checkSignalTotal() {
-    // if ((signalTfi_ == Side_Buy) && (signalObi_ == Side_Buy) &&
-    //         (signalPfd_ == Side_Buy)) {
-    //     signalTotal_ = Side_Buy;
-    // } else if ((signalTfi_ == Side_Sell) && (signalObi_ == Side_Sell) &&
-    //         (signalPfd_ == Side_Sell)) {
-    //     signalTotal_ = Side_Sell;
-    // } else {
-    //     signalTotal_ = std::nullopt;
-    // }
-
-    if (signalPfd_ == Side_Buy) {
-        signalTotal_ = Side_Buy;
-    } else if (signalPfd_ == Side_Sell) {
-        signalTotal_ = Side_Sell;
-    } else {
-        signalTotal_ = std::nullopt;
-    }
-}
-
-void ImbalanceAndLarge::logData() {
-    loger_.recordValue(std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::system_clock::now().time_since_epoch())
-                               .count());
-    loger_.recordValue(currentMidPrice_.load());
-    // loger_.recordValue(signalObi_.value_or(Side_Unknown));
-    // loger_.recordValue(signalTfi_.value_or(Side_Unknown));
-    loger_.recordValue(signalTotal_.value_or(Side_Unknown));
-    loger_.endStr();
 }

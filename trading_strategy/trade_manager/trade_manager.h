@@ -21,6 +21,7 @@
  * сразу после разбора, поэтому хранить string_view из OrderHFT нельзя.
  */
 struct OrderEvent {
+    std::string symbol;
     std::string orderLinkId;
     std::string orderId;
     Side side = Side_Unknown;

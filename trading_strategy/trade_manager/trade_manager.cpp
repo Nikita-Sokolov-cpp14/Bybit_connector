@@ -120,9 +120,10 @@ inline double calcLimitPrice(const double price, const Side &side, const double 
 
 TradeManager::TradeManager(const SymbolConfig &config, bool enableLogs) :
 config_(config),
-takeProfitCoef_(config.shortPfd.takeProfit),
-stopLossCoef_(config.shortPfd.stopLoss),
-tradeTimeout_(std::chrono::milliseconds(config.shortPfd.maxHoldMs)),
+takeProfitCoef_(config.pfdProfiles.empty() ? 0.0 : config.pfdProfiles.front().takeProfit),
+stopLossCoef_(config.pfdProfiles.empty() ? 0.0 : config.pfdProfiles.front().stopLoss),
+tradeTimeout_(std::chrono::milliseconds(
+        config.pfdProfiles.empty() ? 0 : config.pfdProfiles.front().maxHoldMs)),
 currentTrade_(config.instrument) {
     if (!enableLogs) {
         return;
@@ -179,6 +180,14 @@ void TradeManager::setOrderSender(Trade::OrderSender orderSender) {
 }
 
 void TradeManager::setOrder(const OrderEvent &order) {
+    //! Приватный order-канал Bybit общий для аккаунта. Не позволяем ордеру
+    //! другого символа повлиять на сделку этой пары.
+    if (!order.symbol.empty() && order.symbol != config_.symbol) {
+        std::cout << "TradeManager::setOrder: ignore " << order.symbol << " order "
+                  << order.orderLinkId << " for " << config_.symbol << std::endl;
+        return;
+    }
+
     const uint64_t orderLinkId = convertTo<uint64_t>(order.orderLinkId);
     auto it = currentTrade_.ordersStatus.find(orderLinkId);
     if (it == currentTrade_.ordersStatus.end()) {
@@ -214,6 +223,13 @@ void TradeManager::setOrder(const OrderEvent &order) {
 }
 
 void TradeManager::onOrderRequestResult(const OrderRequestResult &result) {
+    const std::string resultSymbol(result.request.symbol);
+    if (!resultSymbol.empty() && resultSymbol != config_.symbol) {
+        std::cout << "TradeManager::onOrderRequestResult: ignore " << resultSymbol << " result for "
+                  << config_.symbol << std::endl;
+        return;
+    }
+
     uint64_t targetOrderId = result.request.req_id;
     if (result.request.typeOrderRequest == TypeOrderRequest_Cancel ||
             result.request.typeOrderRequest == TypeOrderRequest_Replace) {

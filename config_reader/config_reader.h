@@ -94,9 +94,10 @@ struct SymbolConfig {
     RsiConfig rsi;
     RegimeConfig regime;
 
-    //! PFD-профили. Сейчас стратегия использует ровно два: short и flat.
-    PfdConfig shortPfd;
-    PfdConfig flatPfd;
+    //! PFD-профили пары. Каждый профиль привязан к режиму через regimeGate
+    //! (none/short/flat/long/rebound). Количество профилей задаётся секциями
+    //! [PFD_*] в конфиге пары.
+    std::vector<PfdConfig> pfdProfiles;
 
     //! Каталог логов пары и полные пути к файлам.
     std::string logDir;

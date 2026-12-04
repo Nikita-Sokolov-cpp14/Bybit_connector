@@ -2,6 +2,7 @@
 
 #include "connection_manager/connection_manager.h"
 #include "config_reader/config_reader.h"
+#include "loger/loger.h"
 #include "trading_strategy/base_trading_strategy.h"
 #include "data_structures/public_trade.h"
 
@@ -18,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -220,22 +222,21 @@ private:
 
 class AggregationStrategy : public BaseTradingStrategy {
 public:
-    explicit AggregationStrategy(const SymbolConfig &config) :
-    BaseTradingStrategy(config, false),
-    aggregator_(config.aggregated1sLogPath) {
+    explicit AggregationStrategy(const std::string &logPath) :
+    aggregator_(logPath) {
     }
 
-    void setOrderbook(const OrderBook &) override {
+    void setOrderbook(const std::string &, const OrderBook &) override {
     }
 
-    void setPublicTradeData(const PublicTrade &publicTrade) override {
+    void setPublicTradeData(const std::string &, const PublicTrade &publicTrade) override {
         aggregator_.add(publicTrade);
     }
 
-    void setOrder(const OrderHFT &) override {
+    void setOrder(const std::string &, const OrderHFT &) override {
     }
 
-    void setPosition(const PositionHFT &) override {
+    void setPosition(const std::string &, const PositionHFT &) override {
     }
 
     void setOrderRequestResult(const OrderRequestResult &) override {
@@ -262,9 +263,10 @@ int runAggregatePublicTrades() {
     const TradingConfig config = readTradingConfig();
     std::cout << "Trading symbol: " << config.symbol.symbol << std::endl;
 
-    AggregationStrategy strategy(config.symbol);
+    AggregationStrategy strategy(config.symbol.aggregated1sLogPath);
+    const std::vector<SymbolConfig> configs {config.symbol};
     {
-        ConnectionManager connectionManager(config.symbol);
+        ConnectionManager connectionManager(configs);
         connectionManager.subscribeStrategy(&strategy);
         connectionManager.connect();
 

@@ -5,36 +5,43 @@
 #include "data_structures/order_request.h"
 #include "data_structures/order.h"
 #include "data_structures/position.h"
-#include "config_reader/config_reader.h"
-#include "trade_manager/trade_manager.h"
+#include "trade_manager/trade.h"
 
+#include <atomic>
 #include <condition_variable>
-#include <thread>
-#include <iostream>
 #include <functional>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
 
 class BaseTradingStrategy {
 public:
-    explicit BaseTradingStrategy(const SymbolConfig &config, bool enableTradeLogs = true) :
-    tradeManager_(config, enableTradeLogs) {
-    }
+    BaseTradingStrategy() = default;
 
     virtual ~BaseTradingStrategy();
 
-    virtual void setOrderbook(const OrderBook &orderbook) {
-        std::cout << "BaseTradingStrategy::setOrderbook" << std::endl;
+    //! Символ передаётся явно: один экземпляр стратегии обслуживает
+    //! несколько торговых пар, и IO-поток должен адресовать событие.
+    virtual void setOrderbook(const std::string &symbol, const OrderBook &orderbook) {
+        (void)symbol;
+        (void)orderbook;
     }
-    virtual void setPublicTradeData(const PublicTrade &publicTrade) {
-        std::cout << "BaseTradingStrategy::setPublicTradeData" << std::endl;
+    virtual void setPublicTradeData(const std::string &symbol, const PublicTrade &publicTrade) {
+        (void)symbol;
+        (void)publicTrade;
     }
-    virtual void setOrder(const OrderHFT &order) {
-        std::cout << "BaseTradingStrategy::setOrder" << std::endl;
+    virtual void setOrder(const std::string &symbol, const OrderHFT &order) {
+        (void)symbol;
+        (void)order;
     }
-    virtual void setPosition(const PositionHFT &position) {
-        std::cout << "BaseTradingStrategy::setPosition" << std::endl;
+    virtual void setPosition(const std::string &symbol, const PositionHFT &position) {
+        (void)symbol;
+        (void)position;
     }
     virtual void setOrderRequestResult(const OrderRequestResult &result) {
-        std::cout << "BaseTradingStrategy::setOrderRequestResult" << std::endl;
+        (void)result;
     }
 
     // Управление жизненным циклом
@@ -44,12 +51,13 @@ public:
         return running_;
     }
 
-    void setOrderSender(Trade::OrderSender orderSender);
+    virtual void setOrderSender(Trade::OrderSender orderSender) {
+        (void)orderSender;
+    }
 
 protected:
     std::condition_variable dataCV_;
     std::atomic<bool> newData_ {false};
-    TradeManager tradeManager_;
 
     // Чисто виртуальный метод - торговая логика
     virtual void onMarketUpdate() {

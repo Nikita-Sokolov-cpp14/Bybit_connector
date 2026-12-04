@@ -27,6 +27,8 @@ enum class PfdRegimeGate : uint8_t {
     None = 0,
     Short = 1,
     Flat = 2,
+    Long = 3,
+    Rebound = 4,
 };
 
 /**

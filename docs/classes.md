@@ -74,28 +74,24 @@ classDiagram
     }
 
     class BaseTradingStrategy {
-        #TradeManager tradeManager_
         #condition_variable dataCV_
         #atomic~bool~ newData_
         +start()
         +stop()
         +setOrderSender(fn)
-        +setOrderbook(OrderBook)
-        +setPublicTradeData(PublicTrade)
-        +setOrder(OrderHFT)
+        +setOrderbook(symbol, OrderBook)
+        +setPublicTradeData(symbol, PublicTrade)
+        +setOrder(symbol, OrderHFT)
         +setOrderRequestResult(OrderRequestResult)
         #onMarketUpdate()*
     }
 
     class ImbalanceAndLarge {
-        -PriceFlowDivergence shortPfd_
-        -PriceFlowDivergence flatPfd_
-        -atomic~double~ currentMidPrice_
+        -map~symbol, SymbolRuntime~ runtimes_
         -vector~OrderEvent~ orderQueue_
-        -Logger loger_
-        +setOrderbook(OrderBook)
-        +setPublicTradeData(PublicTrade)
-        +setOrder(OrderHFT)
+        +setOrderbook(symbol, OrderBook)
+        +setPublicTradeData(symbol, PublicTrade)
+        +setOrder(symbol, OrderHFT)
         +setOrderRequestResult(OrderRequestResult)
         #onMarketUpdate()
     }

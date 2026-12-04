@@ -168,6 +168,6 @@ python3 run_optimization.py --help
 
 - формулы PFD, RSI и режима должны совпадать с Python-эталонами;
 - изменения параметров переносятся в `resources/symbols/<SYMBOL>.ini`
-  (`PFD_S1_SHORT`, `PFD_F1T3_FLAT`);
+  (секции `[PFD_*]`, например `PFD_S1_SHORT`, `PFD_F1T3_FLAT`);
 - после изменения индикатора имеет смысл прогнать `decoder_PFD.py` на новом
   логе и сверить `signal`/`comb` с Python.

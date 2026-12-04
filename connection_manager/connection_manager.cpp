@@ -1,19 +1,27 @@
 #include "connection_manager.h"
 #include "trading_strategy/base_trading_strategy.h"
 
-ConnectionManager::ConnectionManager(const SymbolConfig &config) :
-config_(config),
+ConnectionManager::ConnectionManager(const std::vector<SymbolConfig> &configs) :
+configs_(configs),
 authConfig_(readAuthConfig()),
 connectionConfig_(readConnectionConfig()),
 sslCtx_(createSSLContext()),
-messages_(&positionHFT_, &executionFast_, &orderHFT_, &walletHFT_),
-publicDataHandler_(std::make_shared<PublicDataHandler>(publicIoc_, sslCtx_, &orderBook_,
-        &statusMessage_, &publicTrade_, config.symbol, "bybit-HFT-client")),
-privateDataHandler_(std::make_shared<PrivateDataHandler>(privateIoc_, sslCtx_, authConfig_.apiKey,
-        authConfig_.apiSecret, messages_, "Bybit-PrivateData/1.0")),
-orderSender_(std::make_shared<OrderSender>(orderSenderIoc_, sslCtx_, authConfig_.apiKey,
-        authConfig_.apiSecret, "Bybit-HFT-OrderSender/1.0")) {
-    std::cout << "ConnectionManager constructor " << std::endl;
+messages_(&positionHFT_, &executionFast_, &orderHFT_, &walletHFT_) {
+    for (const SymbolConfig &config : configs_) {
+        auto data = std::make_unique<SymbolMarketData>();
+        publicTargets_.emplace(config.symbol,
+                SymbolPublicData {&data->orderBook, &data->publicTrade});
+        symbolData_.emplace(config.symbol, std::move(data));
+    }
+
+    publicDataHandler_ = std::make_shared<PublicDataHandler>(publicIoc_, sslCtx_, &statusMessage_,
+            publicTargets_, "bybit-HFT-client");
+    privateDataHandler_ = std::make_shared<PrivateDataHandler>(privateIoc_, sslCtx_,
+            authConfig_.apiKey, authConfig_.apiSecret, messages_, "Bybit-PrivateData/1.0");
+    orderSender_ = std::make_shared<OrderSender>(orderSenderIoc_, sslCtx_, authConfig_.apiKey,
+            authConfig_.apiSecret, "Bybit-HFT-OrderSender/1.0");
+
+    std::cout << "ConnectionManager constructor, symbols=" << symbolData_.size() << std::endl;
     setOrderSenderResultCallback();
 }
 
@@ -91,9 +99,8 @@ void ConnectionManager::reconnectOrderSender() {
 }
 
 void ConnectionManager::reconnectPublicHandler() {
-    std::shared_ptr<PublicDataHandler> newPublicHandler =
-            std::make_shared<PublicDataHandler>(publicIoc_, sslCtx_, &orderBook_, &statusMessage_,
-                    &publicTrade_, config_.symbol, "bybit-HFT-client");
+    std::shared_ptr<PublicDataHandler> newPublicHandler = std::make_shared<PublicDataHandler>(
+            publicIoc_, sslCtx_, &statusMessage_, publicTargets_, "bybit-HFT-client");
 
     publicDataHandler_ = std::move(newPublicHandler);
     setPublicReconnectCallback();
@@ -204,21 +211,31 @@ void ConnectionManager::setOrderSenderReconnectCallback() {
     });
 }
 
-void ConnectionManager::notifyOrderbookUpdate() {
+void ConnectionManager::notifyOrderbookUpdate(const std::string &symbol) {
+    const auto it = symbolData_.find(symbol);
+    if (it == symbolData_.end()) {
+        return;
+    }
+
     //! TODO: Придумать решение без mutex
-    std::lock_guard lg(orderBook_.mt);
+    std::lock_guard lg(it->second->orderBook.mt);
     BaseTradingStrategy *strategy = tradingStrategy_.load();
     if (strategy) {
-        strategy->setOrderbook(orderBook_);
+        strategy->setOrderbook(symbol, it->second->orderBook);
     }
 }
 
-void ConnectionManager::notifyTradeUpdate() {
+void ConnectionManager::notifyTradeUpdate(const std::string &symbol) {
+    const auto it = symbolData_.find(symbol);
+    if (it == symbolData_.end()) {
+        return;
+    }
+
     //! TODO: Придумать решение без mutex
-    std::lock_guard lg(publicTrade_.mt);
+    std::lock_guard lg(it->second->publicTrade.mt);
     BaseTradingStrategy *strategy = tradingStrategy_.load();
     if (strategy) {
-        strategy->setPublicTradeData(publicTrade_);
+        strategy->setPublicTradeData(symbol, it->second->publicTrade);
     }
 }
 
@@ -227,7 +244,8 @@ void ConnectionManager::notifyOrderUpdate() {
     std::lock_guard lg(orderHFT_.mt);
     BaseTradingStrategy *strategy = tradingStrategy_.load();
     if (strategy) {
-        strategy->setOrder(orderHFT_);
+        const std::string symbol(orderHFT_.symbol);
+        strategy->setOrder(symbol, orderHFT_);
     }
 }
 
@@ -235,7 +253,8 @@ void ConnectionManager::notifyPositionUpdate() {
     std::lock_guard lg(positionHFT_.mt);
     BaseTradingStrategy *strategy = tradingStrategy_.load();
     if (strategy) {
-        // strategy->setPosition(positionHFT_);
+        //! TODO: позиции пока не используются в торговой логике.
+        // strategy->setPosition(std::string(positionHFT_.symbol), positionHFT_);
     }
 }
 
@@ -243,9 +262,9 @@ void ConnectionManager::setupPublicDataCallbacks() {
     // Устанавливаем колбэки в PublicDataHandler
     publicDataHandler_->setDataCallbacks(
             // Колбэк для OrderBook
-            [this]() { notifyOrderbookUpdate(); },
+            [this](const std::string &symbol) { notifyOrderbookUpdate(symbol); },
             // Колбэк для PublicTrade
-            [this]() { notifyTradeUpdate(); });
+            [this](const std::string &symbol) { notifyTradeUpdate(symbol); });
 }
 
 void ConnectionManager::setupPrivateDataCallbacks() {

@@ -38,13 +38,7 @@ struct Trade {
     OrderRequest closeMarketOrder;
     OrderRequest orderCancel;
 
-    uint64_t tradeNumber;
     uint64_t currentTradeNumber;
-
-    //! Уникальный reqId для WS-запросов cancel/replace. Инициализируется
-    //! UTC-микросекундами в конструкторе, чтобы не повторяться после
-    //! перезапуска (Bybit возвращает 20006 на повторный reqId).
-    uint64_t nextWsRequestId;
 
     double takeProfitPrice;
     double stopLossPrice;

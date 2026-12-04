@@ -68,6 +68,8 @@ public:
     bool isRegimeFlat() const {
         return regime_.isFlat();
     }
+    //! Разрешён ли вход текущим дневным режимом для этой PFD-конфигурации.
+    bool isRegimeAllowed() const;
 
 private:
     PfdConfig config_;

@@ -18,6 +18,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace {
 
@@ -142,12 +143,11 @@ struct Observation {
 
 class CheckStrategy : public BaseTradingStrategy {
 public:
-    CheckStrategy(Observation &observation, const SymbolConfig &config) :
-    BaseTradingStrategy(config, false),
+    explicit CheckStrategy(Observation &observation) :
     observation_(observation) {
     }
 
-    void setOrderbook(const OrderBook &orderbook) override {
+    void setOrderbook(const std::string &, const OrderBook &orderbook) override {
         if (orderbook.asks.empty() || orderbook.bids.empty()) {
             return;
         }
@@ -155,13 +155,13 @@ public:
         bestAsk_.store(orderbook.asks.begin()->first);
     }
 
-    void setPublicTradeData(const PublicTrade &) override {
+    void setPublicTradeData(const std::string &, const PublicTrade &) override {
     }
 
-    void setPosition(const PositionHFT &) override {
+    void setPosition(const std::string &, const PositionHFT &) override {
     }
 
-    void setOrder(const OrderHFT &order) override {
+    void setOrder(const std::string &, const OrderHFT &order) override {
         observation_.onOrder(order);
     }
 
@@ -307,9 +307,10 @@ int runCheckPlaceOrders() {
     std::cout << "Trading symbol: " << config.symbol.symbol << std::endl;
 
     Observation observation;
-    CheckStrategy strategy(observation, config.symbol);
+    CheckStrategy strategy(observation);
 
-    ConnectionManager connectionManager(config.symbol);
+    const std::vector<SymbolConfig> configs {config.symbol};
+    ConnectionManager connectionManager(configs);
     connectionManager.subscribeStrategy(&strategy);
     connectionManager.connect();
 

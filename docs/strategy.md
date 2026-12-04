@@ -92,14 +92,16 @@ reb   = rebAtr > 2.0 or close > ema20
 
 Seed завершённых дней лежит в `resources/regime/<SYMBOL>.csv` (путь задаётся
 в `resources/app.ini` и `<SYMBOL>.ini`) и загружается при старте. Если файла
-нет или в нём меньше 61 завершённого дня, C++ завершает работу с ошибкой.
+нет или в нём меньше 61 завершённого дня, этот символ пропускается с
+предупреждением, остальные пары продолжают работать.
 Обновление: `python3 resources/update_regime_daily.py --symbol <SYMBOL>`.
 
 ## 4. Live-конфигурации
 
-Обе конфигурации описаны в `resources/symbols/<SYMBOL>.ini` (секции
-`PFD_S1_SHORT` и `PFD_F1T3_FLAT`); один экземпляр `PriceFlowDivergence`
-обслуживает одну конфигурацию.
+Конфигурации описаны в `resources/symbols/<SYMBOL>.ini` (секции `[PFD_*]`);
+один экземпляр `PriceFlowDivergence` обслуживает одну конфигурацию. Для BTC
+используются `PFD_S1_SHORT` и `PFD_F1T3_FLAT`; для других пар можно добавлять
+профили с `regimeGate=long` и `regimeGate=rebound`.
 
 | Параметр | `S1_SHORT` | `F1T3_FLAT` |
 |---|---|---|
@@ -115,11 +117,12 @@ Seed завершённых дней лежит в `resources/regime/<SYMBOL>.cs
 | TP / SL / hold | 3% / 0.75% / 48 ч | 3% / 0.75% / 48 ч |
 | Лог | `pfd_s1_short.csv` | `pfd_f1t3_flat.csv` |
 
-Выбор в `ImbalanceAndLarge::onMarketUpdate()`:
+Выбор в `ImbalanceAndLarge::onMarketUpdate()` для каждого символа:
 
-- режим `short` → сигнал `S1_SHORT`;
-- режим `flat` → сигнал `F1T3_FLAT`;
-- режимы `long` и `rebound` → входов нет.
+- профиль активен, если его `regimeGate` совпадает с текущим дневным режимом;
+- `none` разрешает вход в любом режиме;
+- поддерживаются `short`, `flat`, `long`, `rebound`;
+- если активных профилей несколько, используется первый, выдавший сигнал.
 
 `TradeManager::makeTrade()` дополнительно проверяет `direction` конфигурации,
 поэтому, например, `Buy` для `S1_SHORT` отбрасывается.

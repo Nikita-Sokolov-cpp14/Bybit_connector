@@ -114,12 +114,12 @@ loger_(config.logPath) {
         }
 
         if (!regime_.loadCsv(regimeDataPath_, today)) {
-            std::cerr << "FATAL: regime seed not found or unreadable: " << regimeDataPath_
+            std::cerr << "WARNING: regime seed not found or unreadable: " << regimeDataPath_
                       << std::endl;
             throw std::runtime_error("regime seed is required");
         }
         if (regime_.days() < 61) {
-            std::cerr << "FATAL: regime seed is too short: " << regime_.days()
+            std::cerr << "WARNING: regime seed is too short: " << regime_.days()
                       << " completed days, need at least 61" << std::endl;
             throw std::runtime_error("regime seed is too short");
         }
@@ -252,6 +252,22 @@ Side PriceFlowDivergence::getSignal() {
 
 uint64_t PriceFlowDivergence::getSignalVersion() const {
     return signalVersion_.load(std::memory_order_relaxed);
+}
+
+bool PriceFlowDivergence::isRegimeAllowed() const {
+    switch (config_.regimeGate) {
+        case PfdRegimeGate::None:
+            return true;
+        case PfdRegimeGate::Short:
+            return regime_.isShort();
+        case PfdRegimeGate::Flat:
+            return regime_.isFlat();
+        case PfdRegimeGate::Long:
+            return regime_.isLong();
+        case PfdRegimeGate::Rebound:
+            return regime_.isRebound();
+    }
+    return false;
 }
 
 void PriceFlowDivergence::rollInterval() {
@@ -600,10 +616,8 @@ void PriceFlowDivergence::checkSignal() {
         confirmedSignal = Side_Unknown;
     }
 
-    //! Режимная привязка конфигурации.
-    if (config_.regimeGate == PfdRegimeGate::Short && !regime_.isShort()) {
-        confirmedSignal = Side_Unknown;
-    } else if (config_.regimeGate == PfdRegimeGate::Flat && !regime_.isFlat()) {
+    //! Режимная привязка конфигурации (short/flat/long/rebound).
+    if (!isRegimeAllowed()) {
         confirmedSignal = Side_Unknown;
     }
 

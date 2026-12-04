@@ -2,7 +2,11 @@
 
 #include <atomic>
 #include <iostream>
+#include <memory>
 #include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
@@ -10,8 +14,6 @@
 #include <boost/asio/connect.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <cstdlib>
-#include <iostream>
-#include <string>
 #include <chrono>
 
 #include "websocket_client/base_websocket_client.h"
@@ -32,7 +34,7 @@ using tcp = net::ip::tcp; // from <boost/asio/ip/tcp.hpp>
 
 class ConnectionManager {
 public:
-    explicit ConnectionManager(const SymbolConfig &config);
+    explicit ConnectionManager(const std::vector<SymbolConfig> &configs);
     ~ConnectionManager();
 
     void connect();
@@ -53,7 +55,15 @@ public:
     ConnectionManager &operator=(ConnectionManager &&) = delete;
 
 private:
-    const SymbolConfig config_;
+    struct SymbolMarketData {
+        OrderBook orderBook;
+        PublicTrade publicTrade;
+    };
+
+    std::vector<SymbolConfig> configs_;
+    std::unordered_map<std::string, std::unique_ptr<SymbolMarketData> > symbolData_;
+    SymbolPublicDataMap publicTargets_;
+
     AuthConfig authConfig_;
     ConnectionConfig connectionConfig_;
     net::io_context publicIoc_;
@@ -61,9 +71,7 @@ private:
     net::io_context orderSenderIoc_;
     ssl::context sslCtx_;
 
-    OrderBook orderBook_;
     StatusMessage statusMessage_;
-    PublicTrade publicTrade_;
 
     PositionHFT positionHFT_;
     ExecutionFast executionFast_;
@@ -89,8 +97,8 @@ private:
 
     void setOrderSenderReconnectCallback();
 
-    void notifyOrderbookUpdate();
-    void notifyTradeUpdate();
+    void notifyOrderbookUpdate(const std::string &symbol);
+    void notifyTradeUpdate(const std::string &symbol);
     void notifyOrderUpdate();
     void notifyPositionUpdate();
 

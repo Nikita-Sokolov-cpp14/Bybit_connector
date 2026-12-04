@@ -1,84 +1,78 @@
 #pragma once
 
 #include "base_trading_strategy.h"
+#include "config_reader/config_reader.h"
+#include "trade_manager/trade_manager.h"
+#include "indicators/price_flow_divergence/price_flow_divergence.h"
 
 #include <atomic>
-#include <boost/circular_buffer.hpp>
-#include <deque>
+#include <cstdint>
+#include <memory>
 #include <mutex>
-#include <optional>
-#include <numeric>
+#include <string>
+#include <unordered_map>
 #include <vector>
-#include "indicators/order_book_imbalance/order_book_imbalance.h"
-#include "indicators/trade_flow_imbalance/trade_flow_imbalance.h"
-#include "indicators/price_flow_divergence/price_flow_divergence.h"
-#include "loger/loger.h"
 
-// struct TradeRecord {
-//     uint64_t timestamp;  // Время сделки (у тебя уже есть поле T)
-//     double price;        // Цена (поле p)
-//     double volume;       // Объем в базовой валюте (поле v)
-//     PublicTrade::TickDirection direction; // Направление (поле L)
-// };
+//! TODO: Добавить общий портфельный риск-контроль: лимит числа одновременных
+//! позиций, суммарная маржа/экспозиция, корреляционные и корректирующие
+//! лимиты по всем символам. Сейчас каждый TradeManager работает независимо.
 
+/**
+ * @brief Мультисимвольная стратегия.
+ *
+ * @details Один экземпляр обслуживает все пары в одном потоке стратегии.
+ * Для каждого символа хранится собственный набор PFD-профилей, TradeManager,
+ * настройки, логгеры и текущие best bid/ask. Символы с некорректным seed
+ * режима пропускаются с предупреждением, не останавливая остальные пары.
+ */
 class ImbalanceAndLarge : public BaseTradingStrategy {
 public:
-    explicit ImbalanceAndLarge(const SymbolConfig &config);
+    explicit ImbalanceAndLarge(std::vector<SymbolConfig> configs);
     ~ImbalanceAndLarge() override;
 
-    void setOrderbook(const OrderBook &orderbook) override;
-    void setPublicTradeData(const PublicTrade &publicTrade) override;
-    void setOrder(const OrderHFT &order) override;
-    void setPosition(const PositionHFT &position) override;
+    void setOrderbook(const std::string &symbol, const OrderBook &orderbook) override;
+    void setPublicTradeData(const std::string &symbol, const PublicTrade &publicTrade) override;
+    void setOrder(const std::string &symbol, const OrderHFT &order) override;
+    void setPosition(const std::string &symbol, const PositionHFT &position) override;
     void setOrderRequestResult(const OrderRequestResult &result) override;
+    void setOrderSender(Trade::OrderSender orderSender) override;
+
+    //! Символы, которые успешно инициализированы и участвуют в торговле.
+    const std::vector<SymbolConfig> &activeConfigs() const {
+        return activeConfigs_;
+    }
 
 protected:
     void onMarketUpdate() override;
 
 private:
+    struct PfdRuntime {
+        PfdConfig config;
+        std::unique_ptr<PriceFlowDivergence> pfd;
+        uint64_t lastSignalVersion = 0;
+    };
+
+    struct SymbolRuntime {
+        SymbolConfig config;
+        std::unique_ptr<TradeManager> tradeManager;
+        std::unique_ptr<Logger> totalLogger;
+        std::vector<PfdRuntime> pfds;
+        std::atomic<double> bestBid {0.0};
+        std::atomic<double> bestAsk {0.0};
+        std::atomic<double> midPrice {0.0};
+    };
+
+    std::unordered_map<std::string, std::unique_ptr<SymbolRuntime> > runtimes_;
+    std::vector<SymbolConfig> activeConfigs_;
+
     //! Обновления ордеров приходят из IO-потока. Копим их и обрабатываем
     //! в потоке стратегии, чтобы не было гонок с checkCurrentPrice()/makeTrade().
     std::mutex orderQueueMutex_;
     std::vector<OrderEvent> orderQueue_;
     std::vector<OrderRequestResult> orderRequestResults_;
 
-    std::atomic<float> disbalanceAverage_;
-    std::atomic<bool> orderbookIsUpdate_;
-    std::atomic<bool> publicTradeIsUpdate_;
-    std::atomic<bool> needCheckCurPrice_;
-    std::atomic<bool> orderIsUpdate_;
-    std::atomic<double> currentBestAskPrice_;
-    std::atomic<double> currentBestBidPrice_;
-    std::atomic<double> currentMidPrice_;
+    SymbolRuntime *findRuntime(const std::string &symbol);
 
-    double calcDisbalance(const OrderBook &orderbook);
-
-    /**
-     * @brief Кольцевой буфер для хранения средней цены.
-     * @details Работает так: если в конец добавляется новое значение и size < capacity,
-     * то новый элемент просто добавится. Если size = capacity, то первый (самый старый) элемент
-     * удалится, свободное место переставится в конец и запишется новое значение.
-     * Сложность вставки в конец - O(1).
-     */
-    boost::circular_buffer<double> midPrices_;
-    boost::circular_buffer<std::vector<PublicTrade::Data> > publicTrades_;
-    // std::optional<Side> signalTfi_;
-    // std::optional<Side> signalObi_;
-    std::optional<Side> signalPfd_;
-    std::optional<Side> signalTotal_;
-    uint64_t lastShortSignalVersion_ = 0;
-    uint64_t lastFlatSignalVersion_ = 0;
-
-    //! Две PFD-конфигурации: S1 для short-режима и F1-TP3 для flat.
-    PriceFlowDivergence shortPfd_;
-    PriceFlowDivergence flatPfd_;
-    // OrderBookImbalance orderBookImbalance_;
-    // TradeFlowImbalance tradeFlowImbalance_;
-
-    Logger loger_;
-
-    void checkSignalTotal();
-    void logData();
     void drainOrderUpdates();
     void drainOrderRequestResults();
 };

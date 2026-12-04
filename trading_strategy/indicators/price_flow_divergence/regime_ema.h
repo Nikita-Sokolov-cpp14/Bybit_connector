@@ -88,12 +88,9 @@ public:
             reb20Atr = reb20 / atr14;
         }
 
-        const bool longCond = close > ema100_ && ema20_ > ema100_ &&
-                slope > 0.0 && ret20 > 0.04;
-        const bool shortCond = close < ema100_ && ema20_ < ema100_ &&
-                slope < 0.0 && ret20 < -0.04;
-        const bool reboundCond = (std::isfinite(reb20Atr) && reb20Atr > 2.0) ||
-                close > ema20_;
+        const bool longCond = close > ema100_ && ema20_ > ema100_ && slope > 0.0 && ret20 > 0.04;
+        const bool shortCond = close < ema100_ && ema20_ < ema100_ && slope < 0.0 && ret20 < -0.04;
+        const bool reboundCond = (std::isfinite(reb20Atr) && reb20Atr > 2.0) || close > ema20_;
 
         step(longCond, shortCond, reboundCond);
 
@@ -128,10 +125,8 @@ public:
             std::string sHigh;
             std::string sLow;
             std::string sClose;
-            if (!std::getline(ss, date, ',') ||
-                    !std::getline(ss, sOpen, ',') ||
-                    !std::getline(ss, sHigh, ',') ||
-                    !std::getline(ss, sLow, ',') ||
+            if (!std::getline(ss, date, ',') || !std::getline(ss, sOpen, ',') ||
+                    !std::getline(ss, sHigh, ',') || !std::getline(ss, sLow, ',') ||
                     !std::getline(ss, sClose, ',')) {
                 continue;
             }
@@ -140,8 +135,7 @@ public:
                 continue;
             }
             try {
-                onDailyBar(std::stod(sOpen), std::stod(sHigh),
-                        std::stod(sLow), std::stod(sClose));
+                onDailyBar(std::stod(sOpen), std::stod(sHigh), std::stod(sLow), std::stod(sClose));
                 ++rows;
             } catch (...) {
                 continue;
@@ -154,8 +148,8 @@ public:
      * @brief Читает OHLC текущего незавершённого дня, не меняя состояние.
      * @return true, если строка за указанную дату найдена.
      */
-    bool loadTodayRow(const std::string &path, const std::string &day,
-            double &open, double &high, double &low, double &close) const {
+    bool loadTodayRow(const std::string &path, const std::string &day, double &open, double &high,
+            double &low, double &close) const {
         std::ifstream file(path);
         if (!file) {
             return false;
@@ -171,10 +165,8 @@ public:
             std::string sHigh;
             std::string sLow;
             std::string sClose;
-            if (!std::getline(ss, date, ',') ||
-                    !std::getline(ss, sOpen, ',') ||
-                    !std::getline(ss, sHigh, ',') ||
-                    !std::getline(ss, sLow, ',') ||
+            if (!std::getline(ss, date, ',') || !std::getline(ss, sOpen, ',') ||
+                    !std::getline(ss, sHigh, ',') || !std::getline(ss, sLow, ',') ||
                     !std::getline(ss, sClose, ',')) {
                 continue;
             }
@@ -201,6 +193,14 @@ public:
 
     bool isFlat() const {
         return active_ == Flat;
+    }
+
+    bool isLong() const {
+        return active_ == Long;
+    }
+
+    bool isRebound() const {
+        return active_ == Rebound;
     }
 
     int activeState() const {
@@ -255,8 +255,7 @@ private:
                 target = longCond ? Long : (reboundCond ? Rebound : Short);
                 break;
             case Rebound:
-                target = shortCond ? Short : (longCond ? Long :
-                        (reboundCond ? Rebound : Flat));
+                target = shortCond ? Short : (longCond ? Long : (reboundCond ? Rebound : Flat));
                 break;
             case Long:
                 target = shortCond ? Short : (longCond ? Long : Flat);
